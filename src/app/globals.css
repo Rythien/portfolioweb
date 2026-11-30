@@ -52,6 +52,10 @@
   --dur-hover-in: 400ms;
   --dur-hover-out: 240ms;
   --dur-reduced: 10ms;
+  --dur-veil: 1500ms;
+  --dur-veil-surface: 1200ms;
+  --dur-veil-rules: 600ms;
+  --dur-veil-reduced: 300ms;
   --loop-sound: 900ms;
 }
 
@@ -796,6 +800,108 @@ html.lenis, html.lenis body {
 @media (min-width: 1024px) {
   .grid-overlay {
     padding: 0 4rem;
+  }
+}
+
+/* ── The veil (first visit per session: Preloader.tsx) ───────────
+   On top of a page that is already rendered; the browser runs all of it
+   from the first paint, JS or not, and it is gone by --dur-veil (the hard
+   cap). The rules match .grid-overlay, so the page's own carry on beneath. */
+
+.veil {
+  position: fixed;
+  inset: 0;
+  z-index: 9995;
+  pointer-events: none;
+  animation: veil-lift var(--dur-veil) var(--ease-linear) both;
+}
+html[data-veil="off"] .veil {
+  display: none;
+}
+/* Held whole until the timeline ends (1.2 / 1.5 = 80%), then lifted */
+@keyframes veil-lift {
+  0%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+/* The surface: opaque while the rules draw, then clears onto the page */
+.veil-surface {
+  position: absolute;
+  inset: 0;
+  background: var(--color-surface);
+  animation: veil-clear var(--dur-veil-surface) var(--ease-state) both;
+}
+@keyframes veil-clear {
+  0%,
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.veil-rules {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  max-width: 80rem;
+  margin: 0 auto;
+  padding: 0 1.5rem;
+}
+.veil-rules > span {
+  border-left: 1px solid var(--color-rule);
+  transform-origin: top;
+  /* Left to right: twelve draws, the last done at --dur-veil-rules */
+  animation: veil-rule calc(var(--dur-veil-rules) * 0.45) var(--ease-entrance) both;
+  animation-delay: calc(var(--dur-veil-rules) * 0.05 * var(--i));
+}
+.veil-rules > span:last-child {
+  border-right: 1px solid var(--color-rule);
+}
+@keyframes veil-rule {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+@media (min-width: 640px) {
+  .veil-rules {
+    padding: 0 2.5rem;
+  }
+}
+@media (min-width: 1024px) {
+  .veil-rules {
+    padding: 0 4rem;
+  }
+}
+
+/* Reduced motion: one short fade; no counter, no drawing */
+@media (prefers-reduced-motion: reduce) {
+  .veil {
+    animation: veil-fade var(--dur-veil-reduced) var(--ease-linear) both;
+  }
+  .veil-surface,
+  .veil-rules > span {
+    animation: none;
+  }
+  .veil-meta {
+    visibility: hidden;
+  }
+}
+@keyframes veil-fade {
+  to {
+    opacity: 0;
+    visibility: hidden;
   }
 }
 

@@ -14,6 +14,7 @@ import {
   HOLD,
   HOVER,
   LOOP,
+  VEIL,
   MAGNET,
   MODE,
   OVERSHOOT,
@@ -61,6 +62,12 @@ test("globals.css mirrors the motion tokens", () => {
   assert.equal(prop("--dur-reduced"), ms(REDUCED));
   assert.equal(prop("--dur-hover-in"), ms(HOVER.enter));
   assert.equal(prop("--dur-hover-out"), ms(HOVER.leave));
+  assert.equal(prop("--dur-veil"), ms(VEIL.cap));
+  assert.equal(prop("--dur-veil-surface"), ms(VEIL.timeline));
+  assert.equal(prop("--dur-veil-rules"), ms(VEIL.rules));
+  assert.equal(prop("--dur-veil-reduced"), ms(VEIL.reduced));
+  // The lift starts as the timeline ends: the keyframe split is timeline / cap
+  assert.ok(css.includes(`${Math.round((VEIL.timeline / VEIL.cap) * 100)}% {`), "veil-lift holds until timeline / cap");
   // Bare Tailwind transitions rest on the leave timing
   assert.equal(prop("--default-transition-duration"), "var(--dur-hover-out)");
   assert.equal(prop("--loop-sound"), ms(LOOP.sound));
