@@ -28,12 +28,15 @@ for (let i = 1; i <= runs; i++) {
     fcp: a("first-contentful-paint"),
     lcp: a("largest-contentful-paint"),
     tbt: a("total-blocking-time"),
+    cls: a("cumulative-layout-shift"),
+    lcpEl: (r.audits["lcp-breakdown-insight"]?.details?.items ?? []).find((x) => x.type === "node")?.nodeLabel ?? "-",
     si: a("speed-index"),
     bytes: a("total-byte-weight"),
     binStart: bin ? bin.networkRequestTime ?? bin.startTime : null,
   });
   const x = rows.at(-1);
-  console.log(`run ${i}: perf ${x.perf}  FCP ${x.fcp.toFixed(0)}  LCP ${x.lcp.toFixed(0)}  TBT ${x.tbt.toFixed(0)}  SI ${x.si.toFixed(0)}  bytes ${(x.bytes / 1024).toFixed(0)} KB  crystal-chunk.bin ${bin ? "requested at " + x.binStart?.toFixed(0) + " ms" : "not requested"}`);
+  console.log(`run ${i}: perf ${x.perf}  FCP ${x.fcp.toFixed(0)}  LCP ${x.lcp.toFixed(0)}  TBT ${x.tbt.toFixed(0)}  CLS ${x.cls.toFixed(3)}  SI ${x.si.toFixed(0)}  bytes ${(x.bytes / 1024).toFixed(0)} KB  crystal-chunk.bin ${bin ? "requested at " + x.binStart?.toFixed(0) + " ms" : "not requested"}`);
+  console.log(`  LCP element: ${String(x.lcpEl).slice(0, 140)}`);
 }
 const med = (k) => rows.map((r) => r[k]).sort((p, q) => p - q)[Math.floor(rows.length / 2)];
-console.log(`MEDIAN ${label}: perf ${med("perf")}  FCP ${med("fcp").toFixed(0)}  LCP ${med("lcp").toFixed(0)}  TBT ${med("tbt").toFixed(0)}  SI ${med("si").toFixed(0)}  bytes ${(med("bytes") / 1024).toFixed(0)} KB`);
+console.log(`MEDIAN ${label}: perf ${med("perf")}  FCP ${med("fcp").toFixed(0)}  LCP ${med("lcp").toFixed(0)}  TBT ${med("tbt").toFixed(0)}  CLS ${med("cls").toFixed(3)}  SI ${med("si").toFixed(0)}  bytes ${(med("bytes") / 1024).toFixed(0)} KB`);
