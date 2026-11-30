@@ -51,6 +51,7 @@ await session(async () => {
   for (const mode of ["wake", "dream"]) {
     const m = await frame(browser, mode, "&crystalview=matte");
     const f = await frame(browser, mode, "");
+    const vf = await frame(browser, mode, "&crystalview=veins");
     const { width: W, height: H, channels: C } = m.info;
     const raw = new Uint8Array(W * H);
     for (let i = 0; i < W * H; i++) {
@@ -61,6 +62,9 @@ await session(async () => {
     const L = [];
     /** Per pixel: 1 glass, 2 glass and dark (below L* 30), for the region count. */
     const kind = new Uint8Array(W * H);
+    /** The material itself (crystalview=veins: white = vein), whatever is behind the glass. */
+    const vein = new Uint8Array(W * H);
+    let glassN = 0, veinN = 0;
     for (let y = 2; y < H - 2; y++)
       for (let x = 2; x < W - 2; x++) {
         if (!raw[y * W + x]) continue;
@@ -71,6 +75,8 @@ await session(async () => {
         const l = Lstar(f.data[i], f.data[i + 1], f.data[i + 2]);
         L.push(l);
         kind[y * W + x] = l < 30 ? 2 : 1;
+        glassN++;
+        if (vf.data[i] >= 128) { vein[y * W + x] = 2; veinN++; }
       }
     if (L.length < 5000) {
       console.log(`FAIL  ${mode}: only ${L.length} glass pixels found (matte view missing?)`);
@@ -109,6 +115,7 @@ await session(async () => {
     const mass = largest / L.length;
     if (SHOTS) {
       await sharp(f.png).toFile(`shots/${SHOTS}-${mode}.png`);
+      await sharp(vf.png).toFile(`shots/${SHOTS}-${mode}-veins.png`);
       // The dark map: the frame dimmed, dark glass red, the largest region yellow
       const map = Buffer.from(f.data);
       const big = new Uint8Array(W * H);
@@ -129,6 +136,28 @@ await session(async () => {
       }
       await sharp(map, { raw: { width: W, height: H, channels: C } }).png().toFile(`shots/${SHOTS}-${mode}-dark.png`);
     }
+    // The material's own largest connected region
+    const vSeen = new Uint8Array(W * H);
+    let vLargest = 0, vRegions = 0;
+    for (let i0 = 0; i0 < W * H; i0++) {
+      if (vein[i0] !== 2 || vSeen[i0]) continue;
+      vRegions++;
+      let n = 0;
+      const st = [i0];
+      vSeen[i0] = 1;
+      while (st.length) {
+        const i = st.pop(), x = i % W, y = (i / W) | 0;
+        n++;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx, yy = y + dy;
+          if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+          const j = yy * W + xx;
+          if (vein[j] === 2 && !vSeen[j]) { vSeen[j] = 1; st.push(j); }
+        }
+      }
+      vLargest = Math.max(vLargest, n);
+    }
+    console.log(`      material (crystalview=veins): ${((veinN / glassN) * 100).toFixed(1)}% of the glass in ${vRegions} regions, the largest ${((vLargest / glassN) * 100).toFixed(1)}%`);
     const pass = lo <= 10 && hi >= 95 && dark >= 0.2 && dark <= 0.25 && mass <= 0.15;
     ok &&= pass;
     console.log(
