@@ -18,15 +18,17 @@ export const CRYSTAL_MATERIAL = {
   frostRepeat: 3,
   /** Glass-strong, not ice-weak: the headline behind is visibly bent
    * and offset, the bending IS the effect. */
-  ior: 1.5,
-  /** Thickness per world unit of the mesh's largest side. */
-  thicknessRatio: 0.75 / TARGET_SIZE,
+  ior: 1.6,
+  /** Thickness per world unit of the mesh's largest side. 1.0: the clear
+   * body visibly displaces the headline (0.75 barely bent it; 1.1 read as
+   * mush only while distortion noise and a wide fringe were on). */
+  thicknessRatio: 1.4 / TARGET_SIZE,
   /** Shards are optically thinner (thickness is the one value they may
    * change): at full ratio their refraction smeared the logo inside. */
   shardThicknessScale: 0.35,
   /** A thin chromatic fringe where the clear body bends the headline
-   * (0.045 was invisible; ice disperses less than a prism, so thin). */
-  chromaticAberration: 0.14,
+   * (0.045 was invisible; 0.14 smeared it into rainbow bands). */
+  chromaticAberration: 0.06,
   /** Low: the bent letters stay sharp (it grows with thickness). */
   anisotropicBlur: 0.02,
   /** 1, so the roughness map (roughnessRange) gives the final values. */
@@ -42,9 +44,11 @@ export const CRYSTAL_MATERIAL = {
   /** Wet sheen on fresh faces: hard, tight highlights. */
   clearcoat: 1,
   clearcoatRoughness: 0.03,
-  distortion: 0.1,
+  /** Off: drei's distortion noise smeared the type into mush; the bend
+   * comes from the geometry (ior, thickness), not from noise. */
+  distortion: 0,
   distortionScale: 0.2,
-  temporalDistortion: 0.02,
+  temporalDistortion: 0,
   /** Refraction samples per pixel (drei recompiles per value). */
   samples: { intact: 8, shard: 3, seal: 4 },
   attenuationDistance: 5,
