@@ -111,7 +111,9 @@ export const CRYSTAL_MATERIAL = {
    * crease, a hard white line. A grazing-angle term lit whole faces grey.
    */
   speculars: {
-    power: 160,
+    /** On the facet normal (flat per triangle, not the frost normal map):
+     * high, so a flat face lit by one of these shows one small crisp spot. */
+    power: 450,
     lights: [
       { dir: [-0.35, 0.8, 0.5] as [number, number, number], intensity: 5 },
       { dir: [0.55, 0.6, 0.55] as [number, number, number], intensity: 3 },
@@ -122,6 +124,13 @@ export const CRYSTAL_MATERIAL = {
     /** World-up range of the crease's normal that lights it. */
     edgeUp: [0.0, 0.5] as [number, number],
     edgeIntensity: 2.2,
+    /** Only where the surface is flat: fwidth of the smooth normal under
+     * [0] is a flat cut face, over [1] the relief (where speculars broke
+     * into scattered noise). */
+    flat: [0.03, 0.09] as [number, number],
+    /** A hard thin line along the silhouette: |n.v| under [1], full by [0]. */
+    silhouette: [0.04, 0.14] as [number, number],
+    silhouetteIntensity: 1.4,
   },
   /**
    * Wet vs frosted: most faces stay polished; a few along the lower
@@ -679,10 +688,15 @@ export function applyCrystalShader(material: THREE.Material | null, rim?: RimOve
             ${GLASS_VEINS ? "gl_FragColor = vec4( vec3( vm ), 1.0 ); return;" : ""}
           }
           {
-            // Hard speculars: narrow lights in view space, so wet faces and
-            // upper edges catch small blown-out highlights (on veins too)
-            vec3 sN = normalize( normal );
+            // Hard speculars: narrow lights in view space, on the facet
+            // normal (flat per triangle), only where the surface is flat:
+            // small crisp spots on the cut faces, a thin line along the
+            // silhouette, and the upper creases. (On the frost normal they
+            // broke into splotches across the relief.)
             vec3 sV = isOrthographic ? vec3( 0.0, 0.0, 1.0 ) : normalize( vViewPosition );
+            vec3 sN = normalize( cross( dFdx( -vViewPosition ), dFdy( -vViewPosition ) ) );
+            if ( dot( sN, sV ) < 0.0 ) sN = -sN;
+            float flatW = 1.0 - smoothstep( ${f4(S.flat[0])}, ${f4(S.flat[1])}, length( fwidth( normalize( vNormal ) ) ) );
             float spec = 0.0;
             ${S.lights
               .map(
@@ -690,12 +704,14 @@ export function applyCrystalShader(material: THREE.Material | null, rim?: RimOve
                   `spec += ${f4(l.intensity)} * pow( max( dot( sN, normalize( ${glslVec3(l.dir)} + sV ) ), 0.0 ), ${f4(S.power)} );`,
               )
               .join("\n            ")}
+            spec *= flatW;
+            float silW = 1.0 - smoothstep( ${f4(S.silhouette[0])}, ${f4(S.silhouette[1])}, abs( dot( normalize( vNormal ), sV ) ) );
             vec3 gN = normalize( vNormal );
             float crease = smoothstep( ${f4(S.edge[0])}, ${f4(S.edge[1])}, length( fwidth( gN ) ) );
             float glint = crease * smoothstep( ${f4(S.edgeUp[0])}, ${f4(S.edgeUp[1])}, inverseTransformDirection( gN, viewMatrix ).y );
             // Worn faces scatter: a frost lift, and no hard highlight
             gl_FragColor.rgb = mix( gl_FragColor.rgb, gl_FragColor.rgb * ${f4(W.lift[0])} + ${f4(W.lift[1])}, wearW );
-            gl_FragColor.rgb += vec3( spec + glint * ${f4(S.edgeIntensity)} ) * ( 1.0 - wearW );
+            gl_FragColor.rgb += vec3( spec + glint * ${f4(S.edgeIntensity)} + silW * ${f4(S.silhouetteIntensity)} ) * ( 1.0 - wearW );
           }
         }
         ${GLASS_MATTE ? "gl_FragColor = vec4( 1.0, 0.0, 1.0, 1.0 );" : ""}
@@ -703,6 +719,6 @@ export function applyCrystalShader(material: THREE.Material | null, rim?: RimOve
       );
   };
   const baseKey = material.customProgramCacheKey.bind(material);
-  material.customProgramCacheKey = () => `${baseKey()}|crystal-rim-v17${GLASS_MATTE ? "|matte" : ""}${GLASS_VEINS ? "|veins" : ""}`;
+  material.customProgramCacheKey = () => `${baseKey()}|crystal-rim-v19${GLASS_MATTE ? "|matte" : ""}${GLASS_VEINS ? "|veins" : ""}`;
   material.needsUpdate = true;
 }
