@@ -3,10 +3,12 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
-  BOONS, ENEMY_NAMES, ROOMS, SealState, TUNE, VIEW, chooseBoon, createWorld, restart, resumesAtSeal, roomBounds, step,
+  BOONS, ENEMY_NAMES, ROOMS, SFX, SealState, TUNE, VIEW, chooseBoon, createWorld, restart, resumesAtSeal, roomBounds, step,
   type BoonId, type EnemyName, type Input, type Phase, type Wave, type World,
 } from "./engine";
 import { COLOR, buildAtlas, createAmbient, drawWorld, rebuildIsland, setCover } from "./render";
+import { playSfx } from "./voidAudio";
+import { setPadHarmonics } from "@/hooks/crystalAudio";
 import { archiveProjects } from "@/content/projects";
 import { useArchiveProgress } from "@/store/useArchiveProgress";
 
@@ -133,6 +135,7 @@ export default function VoidGame({ rootRef, active, open, onWake }: VoidProps) {
     let lastRoom = world.roomIndex;
     let lastHud = "";
     let lastOffer = "";
+    let lastLayers = -1;
     takeBoonRef.current = (i: number) => {
       if (!chooseBoon(world, i)) return;
       stageRef.current?.focus({ preventScroll: true });
@@ -377,6 +380,19 @@ export default function VoidGame({ rootRef, active, open, onWake }: VoidProps) {
         if (world.player.atkAge === 0) attackAt = -1;
         if (world.player.dashes !== dashes) dashAt = -1;
       }
+      // What the rules heard this frame (silent unless Sound is on)
+      for (const name of SFX) {
+        if (world.sfx[name]) {
+          playSfx(name, world.sfx[name]);
+          world.sfx[name] = 0;
+        }
+      }
+      // The DREAM pad gains a layer per project this run has freed
+      const layers = world.roomIndex + (world.freed[world.roomIndex] ? 1 : 0);
+      if (layers !== lastLayers) {
+        lastLayers = layers;
+        setPadHarmonics(layers);
+      }
       // A new room: bake its island, re-fit the scale to it
       if (world.roomIndex !== lastRoom) {
         lastRoom = world.roomIndex;
@@ -441,6 +457,7 @@ export default function VoidGame({ rootRef, active, open, onWake }: VoidProps) {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       delete hook.__void;
+      setPadHarmonics(0);
     };
   }, []);
 

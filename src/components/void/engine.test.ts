@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  COLS, Charge, EnemyKind, ROOMS, ROWS, SEAL_SPOT, SealState, Spit, TILE, TUNE, buildRoom, createWorld, iceAt, isInvulnerable, restart, resumesAtSeal, chooseBoon, BOON_IDS, BOONS, maxHearts, dashMax, offerBoons, releaseWave, type BoonId,
+  COLS, Charge, EnemyKind, ROOMS, ROWS, SEAL_SPOT, SealState, Spit, TILE, TUNE, buildRoom, createWorld, iceAt, isInvulnerable, restart, resumesAtSeal, chooseBoon, BOON_IDS, BOONS, maxHearts, dashMax, offerBoons, releaseWave, SFX, type BoonId,
   roomBounds, sealPattern, step,
   type Input, type World,
 } from "./engine.ts";
@@ -885,4 +885,80 @@ test("boon CLEARING WARD: when a room's wave falls, 3 s of shield", () => {
   const v = createWorld(1);
   clearWave(v);
   assert.equal(v.player.shield, 0);
+});
+
+/* ── FEEL AND SOUND ── */
+
+const heard = (w: World) => Object.fromEntries(SFX.filter((n) => w.sfx[n]).map((n) => [n, w.sfx[n]]));
+const hush = (w: World) => { for (const n of SFX) w.sfx[n] = 0; };
+
+test("every connected hit lands: 60 ms hit-stop and a brief shake, burst, piercing shard or shatter alike", () => {
+  // The burst, a two-hit enemy that survives
+  let w = withBoons();
+  put(w, w.player.x + 20, w.player.y, EnemyKind.Charger);
+  swing(w);
+  assert.equal(w.hitStop, TUNE.feel.hitStop);
+  assert.ok(w.shake > 0, "a non-kill hit shakes too");
+  assert.ok(w.shake <= TUNE.feel.shakeTime, "small: no more than a kill");
+  // A piercing shard, far beyond the burst's reach
+  w = withBoons("pierce");
+  put(w, w.player.x + 90, w.player.y);
+  swing(w);
+  assert.equal(w.hitStop, 0, "the burst missed");
+  for (let i = 0; i < 200 && w.hitStop === 0; i++) step(w, DT, idle());
+  assert.ok(w.hitStop > 0, "the shard's hit stops the world");
+  // Shatter: the chained kill (out of the burst's cone) lands too
+  w = withBoons("shatter");
+  put(w, w.player.x + 20, w.player.y);
+  const behind = put(w, w.player.x + 20, w.player.y + 25);
+  swing(w);
+  assert.equal(behind.alive, false);
+  assert.equal(w.hitStop, TUNE.feel.hitStop);
+});
+
+test("sounds: the rules count dash, hit, kill, hurt and death; nothing while idle", () => {
+  const w = withBoons();
+  run(w, 0.5);
+  assert.deepEqual(heard(w), {}, "idle: silence");
+  step(w, DT, { ...idle(), dash: true });
+  assert.deepEqual(heard(w), { dash: 1 });
+  hush(w);
+  run(w, 1);
+  const c = put(w, w.player.x + 20, w.player.y, EnemyKind.Charger);
+  swing(w);
+  assert.deepEqual(heard(w), { hit: 1 });
+  hush(w);
+  run(w, 0.4);
+  c.x = w.player.x + 20; c.y = w.player.y;
+  swing(w);
+  assert.deepEqual(heard(w), { kill: 1 });
+  hush(w);
+  run(w, 0.1); // the kill's hit-stop runs out
+  hush(w);
+  // Hurt, then the last heart: death (not hurt)
+  w.player.hearts = 2;
+  const d = put(w, w.player.x, w.player.y);
+  run(w, 0.05);
+  assert.deepEqual(heard(w), { hurt: 1 });
+  hush(w);
+  w.player.invuln = 0;
+  d.x = w.player.x; d.y = w.player.y;
+  run(w, 0.2);
+  assert.equal(w.phase, "dead");
+  assert.deepEqual(heard(w), { death: 1 });
+});
+
+test("sounds: the wave down (cleared), each seal hit (crack), the last (freed), a boon taken", () => {
+  const w = createWorld(1);
+  hush(w);
+  clearWave(w);
+  assert.equal(w.sfx.cleared, 1, "the room's wave falls");
+  hush(w);
+  freeSeal(w, false);
+  assert.equal(w.sfx.crack, TUNE.seal.hits - 1, "every seal hit but the last");
+  assert.equal(w.sfx.freed, 1);
+  assert.equal(w.sfx.cleared, 0);
+  hush(w);
+  chooseBoon(w, 0);
+  assert.deepEqual(heard(w), { boon: 1 });
 });
