@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { useSoundStore } from "@/store/useSoundStore";
 import { useThemeStore } from "@/store/useThemeStore";
 import { crystalEvents } from "@/hooks/crystalState";
-import { initAudioContext, getPadHarmonics, getPadOpen } from "@/hooks/crystalAudio";
+import { initAudioContext, getOut, getPadHarmonics, getPadOpen } from "@/hooks/crystalAudio";
 
 const NAV_SELECTOR =
   'header a, header button, [role="group"][aria-label="Site mode"] button, footer a, footer button';
@@ -28,11 +28,11 @@ interface Pad {
   gain: GainNode;
   filter: BiquadFilterNode;
   nodes: AudioScheduledSourceNode[];
-  /** One voice per Archive project freed, silent until gained. */
+  /** One voice per project freed in DREAM, silent until gained. */
   harmonics: GainNode[];
 }
 
-/** Harmonics the pad gains as Archive projects are freed: A3, E4, A4. */
+/** Harmonics the pad gains as DREAM's projects are freed: A3, E4, A4. */
 const HARMONICS: [number, number][] = [
   [220, 0.22],
   [329.6, 0.16],
@@ -85,7 +85,7 @@ function createPad(ctx: AudioContext): Pad {
     return vg;
   });
 
-  filter.connect(gain).connect(ctx.destination);
+  filter.connect(gain).connect(getOut());
   return { gain, filter, nodes, harmonics };
 }
 

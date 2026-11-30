@@ -10,6 +10,21 @@ function getCtx(): AudioContext {
   return _ctx;
 }
 
+/**
+ * The master bus: the DREAM pad and THE VOID's sounds go through it to the
+ * speakers (one place to tap; window.__audioOut is the recordings' hook).
+ */
+let _out: GainNode | null = null;
+export function getOut(): GainNode {
+  const ctx = getCtx();
+  if (!_out || _out.context !== ctx) {
+    _out = ctx.createGain();
+    _out.connect(ctx.destination);
+    (window as unknown as { __audioOut?: GainNode }).__audioOut = _out;
+  }
+  return _out;
+}
+
 export function initAudioContext() {
   const ctx = getCtx();
   if (ctx.state === "suspended") ctx.resume();
@@ -125,7 +140,7 @@ export function getPadOpen(): number {
   return _padOpen;
 }
 
-/** 0..3: harmonics the dream pad has gained (one per Archive project freed). */
+/** 0..3: harmonics the dream pad has gained (one per project freed: THE VOID sets it). */
 let _padHarmonics = 0;
 export function setPadHarmonics(n: number) {
   _padHarmonics = Math.max(0, Math.min(3, Math.round(n)));

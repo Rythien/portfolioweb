@@ -3,10 +3,12 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
-  BOONS, ENEMY_NAMES, ROOMS, SealState, TUNE, VIEW, chooseBoon, createWorld, restart, resumesAtSeal, roomBounds, step,
+  BOONS, ENEMY_NAMES, ROOMS, SFX, SealState, TUNE, VIEW, chooseBoon, createWorld, restart, resumesAtSeal, roomBounds, step,
   type BoonId, type EnemyName, type Input, type Phase, type Wave, type World,
 } from "./engine";
 import { COLOR, buildAtlas, createAmbient, drawWorld, rebuildIsland, setCover } from "./render";
+import { playSfx } from "./voidAudio";
+import { setPadHarmonics } from "@/hooks/crystalAudio";
 import { archiveProjects } from "@/content/projects";
 import { useArchiveProgress } from "@/store/useArchiveProgress";
 
@@ -101,8 +103,9 @@ export default function VoidGame({ rootRef, active, open, onWake }: VoidProps) {
   const worldRef = useRef<World | null>(null);
   const reducedRef = useRef(false);
   const fallAgainRef = useRef<HTMLButtonElement | null>(null);
-  /** The boons on offer and the room whose project they are named for (the run is paused), or null. */
-  const [offer, setOffer] = useState<{ room: number; ids: BoonId[] } | null>(null);
+  /** The boons on offer and the room whose project they are named for (the run is paused), or
+   * null. `entry`: the last room's offer, on arrival, its seal not yet freed. */
+  const [offer, setOffer] = useState<{ room: number; ids: BoonId[]; entry: boolean } | null>(null);
   const boonRefs = useRef<(HTMLButtonElement | null)[]>([]);
   /** Takes boon `i` of the offer (the shell's loop clears the card). */
   const takeBoonRef = useRef<(i: number) => void>(() => {});
@@ -132,6 +135,7 @@ export default function VoidGame({ rootRef, active, open, onWake }: VoidProps) {
     let lastRoom = world.roomIndex;
     let lastHud = "";
     let lastOffer = "";
+    let lastLayers = -1;
     takeBoonRef.current = (i: number) => {
       if (!chooseBoon(world, i)) return;
       stageRef.current?.focus({ preventScroll: true });
@@ -376,6 +380,19 @@ export default function VoidGame({ rootRef, active, open, onWake }: VoidProps) {
         if (world.player.atkAge === 0) attackAt = -1;
         if (world.player.dashes !== dashes) dashAt = -1;
       }
+      // What the rules heard this frame (silent unless Sound is on)
+      for (const name of SFX) {
+        if (world.sfx[name]) {
+          playSfx(name, world.sfx[name]);
+          world.sfx[name] = 0;
+        }
+      }
+      // The DREAM pad gains a layer per project this run has freed
+      const layers = world.roomIndex + (world.freed[world.roomIndex] ? 1 : 0);
+      if (layers !== lastLayers) {
+        lastLayers = layers;
+        setPadHarmonics(layers);
+      }
       // A new room: bake its island, re-fit the scale to it
       if (world.roomIndex !== lastRoom) {
         lastRoom = world.roomIndex;
@@ -410,7 +427,7 @@ export default function VoidGame({ rootRef, active, open, onWake }: VoidProps) {
       const offerKey = world.offer ? `${world.roomIndex}:${world.offer.join()}` : "";
       if (offerKey !== lastOffer) {
         lastOffer = offerKey;
-        setOffer(world.offer ? { room: world.roomIndex, ids: [...world.offer] } : null);
+        setOffer(world.offer ? { room: world.roomIndex, ids: [...world.offer], entry: world.waveHeld } : null);
         // Keys held into the pause must not walk the gem off when it ends
         held.clear();
         pointerDown = false;
@@ -440,6 +457,7 @@ export default function VoidGame({ rootRef, active, open, onWake }: VoidProps) {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       delete hook.__void;
+      setPadHarmonics(0);
     };
   }, []);
 
@@ -466,10 +484,11 @@ export default function VoidGame({ rootRef, active, open, onWake }: VoidProps) {
     return () => window.clearTimeout(id);
   }, [phase]);
 
-  // The boon card takes focus as it opens (arrows / 1-3 / Enter work on it)
+  // The boon card takes focus as it opens (arrows / 1-3 / Enter work on it),
+  // or once DREAM opens, if it opened during the flood (the root was inert)
   useEffect(() => {
-    if (offer) boonRefs.current[0]?.focus({ preventScroll: true });
-  }, [offer]);
+    if (offer && open) boonRefs.current[0]?.focus({ preventScroll: true });
+  }, [offer, open]);
 
   const fallAgain = () => {
     const w = worldRef.current;
@@ -574,10 +593,11 @@ export default function VoidGame({ rootRef, active, open, onWake }: VoidProps) {
           >
             <div className="flex flex-col gap-2 text-center">
               <p className="font-mono text-label uppercase tracking-[0.2em]" style={{ color: COLOR.energy1 }}>
-                Freed · {SEAL_PROJECTS[offer.room]?.title ?? `Room ${offer.room + 1}`}
+                {offer.entry ? "The last seal · " : "Freed · "}
+                {SEAL_PROJECTS[offer.room]?.title ?? `Room ${offer.room + 1}`}
               </p>
               <h2 id="void-boon-title" className="font-mono text-[clamp(1.25rem,2.4vw,1.75rem)] uppercase tracking-[0.24em] text-white">
-                Take one of its gifts
+                {offer.entry ? "Take one into the last room" : "Take one of its gifts"}
               </h2>
             </div>
             <ul className="grid gap-3 sm:grid-cols-3">
