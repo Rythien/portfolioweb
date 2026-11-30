@@ -97,10 +97,18 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      suppressHydrationWarning
       data-mode="wake"
       className={`${geist.variable} ${geistMono.variable} antialiased`}
     >
       <head>
+        {/* Before the first paint: the veil (Preloader.tsx) plays once per
+            session; a return, or ?nopreload=1, never shows it */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try{if(sessionStorage.getItem("searon_preloader_seen")||/[?&]nopreload=1(&|$)/.test(location.search))document.documentElement.dataset.veil="off"}catch(e){}`,
+          }}
+        />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{
