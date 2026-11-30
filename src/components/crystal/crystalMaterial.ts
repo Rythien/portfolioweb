@@ -22,7 +22,7 @@ export const CRYSTAL_MATERIAL = {
   /** Thickness per world unit of the mesh's largest side. 1.0: the clear
    * body visibly displaces the headline (0.75 barely bent it; 1.1 read as
    * mush only while distortion noise and a wide fringe were on). */
-  thicknessRatio: 1.4 / TARGET_SIZE,
+  thicknessRatio: 1.0 / TARGET_SIZE,
   /** Shards are optically thinner (thickness is the one value they may
    * change): at full ratio their refraction smeared the logo inside. */
   shardThicknessScale: 0.35,
