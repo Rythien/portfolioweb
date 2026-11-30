@@ -158,11 +158,12 @@ export const TUNE = {
 } as const;
 
 /**
- * BOONS: after a room's seal is freed (rooms 1 and 2; room 3's ends the
- * run), the run pauses on three of these, drawn at random from those not
- * yet taken this run; one is chosen (chooseBoon). The shell names them for
- * the project just freed. Taken boons last through deaths; a new run
- * (after a win) starts with none.
+ * BOONS: three moments a run pauses on three of these, drawn at random
+ * from those not yet taken this run; one is chosen (chooseBoon). After
+ * room 1's and room 2's seals are freed (the shell names them for the
+ * project just freed), and once on entering the last room, before its
+ * wave (held until the choice: the finale is where you are strongest).
+ * Taken boons last through deaths; a new run (after a win) starts with none.
  */
 export const BOONS = {
   wide: { title: "Wide burst", text: "Your shard burst reaches wider and farther." },
@@ -519,6 +520,10 @@ export interface World {
   boons: BoonId[];
   /** The boons on offer (the run is paused until one is chosen), or null. */
   offer: BoonId[] | null;
+  /** The last room's entry offer was made this run (once: a death there does not repeat it). */
+  entryOffered: boolean;
+  /** The last room's wave waits for the entry offer's choice. */
+  waveHeld: boolean;
   /** Test hook: one wave for every room instead of ROOMS' own (or null). */
   waveOverride: Wave | null;
   /** The room this run is in (index into ROOMS). */
@@ -582,6 +587,8 @@ export function createWorld(seed = 1, reduced = false, wave: Wave | null = null,
     pierces: Array.from({ length: MAX_PIERCES }, (): Pierce => ({ alive: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, hit: new Uint8Array(MAX_ENEMIES) })),
     boons: [],
     offer: null,
+    entryOffered: false,
+    waveHeld: false,
     waveOverride: wave,
     roomIndex: 0,
     doorOpen: false,
@@ -634,6 +641,15 @@ export function loadRoom(w: World, index: number, atSeal = false): void {
   for (const r of w.rings) r.alive = false;
   resetTrail(w);
   w.checkpoint = -1;
+  // The last room, entered for the first time this run: a boon first, its
+  // wave held until the choice (as the doorway's fade ends, or now if the
+  // run starts here)
+  w.waveHeld = !atSeal && index === ROOMS.length - 1 && !w.entryOffered;
+  if (w.waveHeld) {
+    w.entryOffered = true;
+    if (w.transition < 0) offerEntry(w);
+    return;
+  }
   if (!atSeal) spawnWave(w, waveFor(w, index));
   // An empty wave (a test hook) goes straight to the seal
   if (!w.enemies.some((d) => d.alive)) startSeal(w);
@@ -679,8 +695,12 @@ function resetTrail(w: World): void {
 export function restart(w: World, startRoom = 0, fresh = false): void {
   const atSeal = !fresh && resumesAtSeal(w, startRoom);
   // A death keeps the boons taken (death keeps progress); a new run does not
-  if (fresh) w.boons.length = 0;
+  if (fresh) {
+    w.boons.length = 0;
+    w.entryOffered = false;
+  }
   w.offer = null;
+  w.waveHeld = false;
   w.room = buildRoom(startRoom);
   Object.assign(w.player, freshPlayer(w.room));
   w.player.hearts = maxHearts(w);
@@ -740,7 +760,21 @@ export function chooseBoon(w: World, index: number): boolean {
   const p = w.player;
   if (id === "heart") p.hearts = Math.min(maxHearts(w), p.hearts + 1);
   if (id === "dash") p.dashCharges = Math.min(dashMax(w), p.dashCharges + 1);
+  if (w.waveHeld) releaseWave(w);
   return true;
+}
+
+/** The last room's entry offer (with nothing left to offer, the wave comes at once). */
+function offerEntry(w: World): void {
+  offerBoons(w);
+  if (!w.offer) releaseWave(w);
+}
+
+/** The held wave of the room (after its entry offer) arrives. Exported for the rules' tests. */
+export function releaseWave(w: World): void {
+  w.waveHeld = false;
+  spawnWave(w, waveFor(w, w.roomIndex));
+  if (!w.enemies.some((d) => d.alive)) startSeal(w);
 }
 
 /* ── Helpers ───────────────────────────────────────────────────── */
@@ -903,7 +937,10 @@ export function step(w: World, dt: number, input: Input): void {
     const before = w.transition;
     w.transition += dt;
     if (before < half && w.transition >= half) loadRoom(w, w.roomIndex + 1);
-    if (w.transition >= TUNE.door.fade) w.transition = -1;
+    if (w.transition >= TUNE.door.fade) {
+      w.transition = -1;
+      if (w.waveHeld) offerEntry(w);
+    }
     return;
   }
 
