@@ -49,9 +49,10 @@ export const CRYSTAL_MATERIAL = {
   temporalDistortion: 0,
   /** Refraction samples per pixel (drei recompiles per value). */
   samples: { intact: 8, shard: 3, seal: 4 },
-  /** Thick ice reads faintly cyan, thin parts stay clear (tint). 2.4 tinted
-   * the whole body milky cyan. */
-  attenuationDistance: 6,
+  /** Near-neutral: only the thickest ice goes faintly cyan (tint). The
+   * cold should come from the reflections and speculars; at 6 (and 2.4)
+   * the tint lay over everything as a blue cast. */
+  attenuationDistance: 16,
   /** Up from 1: wet faces catch the studio cards as hard light. */
   envMapIntensity: 1.5,
   /** A faint thin-film sheen in the crevices (the water film), never dark. */
@@ -60,9 +61,22 @@ export const CRYSTAL_MATERIAL = {
   /** Film thickness in nm (three r187: separate min / max). */
   iridescenceThicknessMinimum: 180,
   iridescenceThicknessMaximum: 520,
-  /** The wet rim: a bright, tight line along the silhouette where the
-   * film catches the light (a high power keeps it a line, not a halo). */
-  rim: { color: "#ffffff", power: 7, intensity: 1.6 },
+  /** The wet rim: a thin bright line right at the silhouette (a very high
+   * power keeps it a line: wider, it washed out the grazing band where the
+   * surface should mirror the dark room). */
+  rim: { color: "#ffffff", power: 14, intensity: 0.8 },
+  /**
+   * Fresnel reflection. drei's transmission ADDS the environment
+   * reflection on top of the transmitted page, so a dark room could only
+   * ever add nothing: the surface could never be darker than the pale page
+   * seen through it (soapy). Here, where the surface reflects it transmits
+   * less: the colour is mixed from the transmitted page toward the
+   * reflected room by a Fresnel weight, mix(f0, 1, (1 - |n.v|)^power) x
+   * strength. Faces turned to the studio's black panels go dark, the
+   * strips go white: wet ice's contrast, with no dark material. Sharp
+   * reflection (roughness), so the bands are crisp.
+   */
+  reflection: { f0: 0.14, power: 2.2, strength: 0.92, roughness: 0.04 },
   /**
    * Hard speculars: narrow lights fixed in view space (the camera is
    * fixed, so they stay where the art direction puts them), added in the
@@ -75,17 +89,20 @@ export const CRYSTAL_MATERIAL = {
    */
   speculars: {
     /** Small, hard and bright: the water film catching point lights. */
-    power: 700,
+    /** On the facet normal (not the frost normal map, which broke them into
+     * glitter): one crisp spot per flat face that lines up, blown white. */
+    power: 900,
     lights: [
-      { dir: [-0.35, 0.8, 0.5] as [number, number, number], intensity: 9 },
-      { dir: [0.55, 0.6, 0.55] as [number, number, number], intensity: 6 },
-      { dir: [0.0, 0.35, 0.95] as [number, number, number], intensity: 4 },
+      { dir: [-0.35, 0.8, 0.5] as [number, number, number], intensity: 14 },
+      { dir: [0.55, 0.6, 0.55] as [number, number, number], intensity: 9 },
+      { dir: [0.0, 0.35, 0.95] as [number, number, number], intensity: 6 },
     ],
     /** fwidth(normal) range that counts as a crease. */
     edge: [0.12, 0.4] as [number, number],
     /** World-up range of the crease's normal that lights it. */
     edgeUp: [0.0, 0.5] as [number, number],
-    edgeIntensity: 2.2,
+    /** Crease lines: the hardest, brightest light on the ice. */
+    edgeIntensity: 4.5,
   },
   /**
    * Unmelted frost: a few patches of the surface the melt has not reached
@@ -129,8 +146,8 @@ export const CRYSTAL_MATERIAL = {
     dream: { opacity: 0.82, envMapIntensity: 1.2 },
   },
   tint: {
-    /** Cold: thick parts faintly cyan-blue (attenuationDistance). */
-    wake: { color: "#f4f9fa", attenuationColor: "#bfe6f0" },
+    /** Neutral; the faintest cyan only through the thickest ice. */
+    wake: { color: "#fbfbfb", attenuationColor: "#dceff3" },
     dream: { color: "#c4b5fd", attenuationColor: "#c9bcf2" },
   },
 } as const;
@@ -540,6 +557,7 @@ export function applyCrystalShader(material: THREE.Material | null, rim?: RimOve
   if (mtm.uniforms?.buffer !== undefined) mtm.defines = { ...(mtm.defines ?? {}), USE_TRANSMISSION: "" };
   const base = material.onBeforeCompile.bind(material);
   const W = CRYSTAL_MATERIAL.frost;
+  const R = CRYSTAL_MATERIAL.reflection;
   const S = {
     ...CRYSTAL_MATERIAL.speculars,
     lights: CRYSTAL_MATERIAL.speculars.lights.map((l) => ({
@@ -579,12 +597,29 @@ export function applyCrystalShader(material: THREE.Material | null, rim?: RimOve
         `{
           vec3 rimView = isOrthographic ? vec3( 0.0, 0.0, 1.0 ) : normalize( vViewPosition );
           float rimF = pow( 1.0 - clamp( abs( dot( normalize( normal ), rimView ) ), 0.0, 1.0 ), rimPower );
-          // The wet rim: a bright line along the silhouette
+          #ifdef ENVMAP_TYPE_PMREM
+          {
+            // Fresnel reflection (CRYSTAL_MATERIAL.reflection): where the
+            // surface mirrors the room it transmits less, so dark panels
+            // read as dark bands and the strips as white
+            vec3 iceV = isOrthographic ? vec3( 0.0, 0.0, 1.0 ) : normalize( vViewPosition );
+            // Mostly the geometric normal: the frost normal map shattered the
+            // mirrored strips into glitter; a quarter of it keeps them alive
+            vec3 iceN = normalize( mix( vNormal, normal, 0.25 ) );
+            float iceCos = clamp( abs( dot( iceN, iceV ) ), 0.0, 1.0 );
+            float iceF = mix( ${f4(R.f0)}, 1.0, pow( 1.0 - iceCos, ${f4(R.power)} ) ) * ${f4(R.strength)};
+            vec3 iceRefl = getIBLRadiance( iceV, iceN, ${f4(R.roughness)} );
+            // Unmelted frost scatters: it mirrors half as much
+            gl_FragColor.rgb = mix( gl_FragColor.rgb, iceRefl, iceF * ( 1.0 - 0.5 * wearW ) );
+          }
+          #endif
+          // The wet rim: a thin bright line right at the silhouette
           gl_FragColor.rgb += rimColor * rimF * rimIntensity;
           {
             // Hard speculars: narrow lights in view space, so the wet film
             // and upper edges catch small blown-out highlights
-            vec3 sN = normalize( normal );
+            // Facet normal: crisp spots on flat faces, no glitter
+            vec3 sN = normalize( vNormal );
             vec3 sV = isOrthographic ? vec3( 0.0, 0.0, 1.0 ) : normalize( vViewPosition );
             float spec = 0.0;
             ${S.lights
@@ -606,6 +641,6 @@ export function applyCrystalShader(material: THREE.Material | null, rim?: RimOve
       );
   };
   const baseKey = material.customProgramCacheKey.bind(material);
-  material.customProgramCacheKey = () => `${baseKey()}|crystal-ice-v1${GLASS_MATTE ? "|matte" : ""}`;
+  material.customProgramCacheKey = () => `${baseKey()}|crystal-ice-v4${GLASS_MATTE ? "|matte" : ""}`;
   material.needsUpdate = true;
 }
