@@ -25,14 +25,15 @@ export const CRYSTAL_MATERIAL = {
    * change): at full ratio their refraction smeared the logo inside. */
   shardThicknessScale: 0.35,
   /** A thin chromatic fringe where the clear body bends the headline
-   * (0.045 was invisible; ice disperses less than a prism, so thin). */
-  chromaticAberration: 0.14,
+   * (0.045 was invisible; 0.14 banded the split headline in rainbow). */
+  chromaticAberration: 0.06,
   /** Low: the bent letters stay sharp (it grows with thickness). */
   anisotropicBlur: 0.02,
   /** 1, so the roughness map (roughnessRange) gives the final values. */
   roughness: 1,
-  /** Wet-polished pits .. frosted ridges, from the shared relief field. */
-  roughnessRange: [0.02, 0.18] as [number, number],
+  /** The water film: wet over most of the surface (0.02-0.08, from the
+   * shared relief field); unmelted frost patches are separate (frost). */
+  roughnessRange: [0.02, 0.08] as [number, number],
   /** Frost follows the silhouette: roughness eases from roughnessRange[0]
    * (looking straight through the thick middle: clear) to the map's value
    * at grazing angles by (1 - |n.v|)^frostRimPower. Real ice is clearest
@@ -42,58 +43,26 @@ export const CRYSTAL_MATERIAL = {
   /** Wet sheen on fresh faces: hard, tight highlights. */
   clearcoat: 1,
   clearcoatRoughness: 0.03,
-  distortion: 0.1,
+  /** Off: noise smears the headline; the facets alone split and displace it. */
+  distortion: 0,
   distortionScale: 0.2,
-  temporalDistortion: 0.02,
+  temporalDistortion: 0,
   /** Refraction samples per pixel (drei recompiles per value). */
   samples: { intact: 8, shard: 3, seal: 4 },
-  attenuationDistance: 5,
+  /** Thick ice reads faintly cyan, thin parts stay clear (tint). 2.4 tinted
+   * the whole body milky cyan. */
+  attenuationDistance: 6,
   /** Up from 1: wet faces catch the studio cards as hard light. */
   envMapIntensity: 1.5,
-  /** Thin film: oil-slick streaks, masked to the crevices (inverse relief). */
-  iridescence: 0.7,
+  /** A faint thin-film sheen in the crevices (the water film), never dark. */
+  iridescence: 0.25,
   iridescenceIOR: 1.6,
   /** Film thickness in nm (three r187: separate min / max). */
   iridescenceThicknessMinimum: 180,
   iridescenceThicknessMaximum: 520,
-  /** The film also darkens the glass where it sits, toward streakTint:
-   * up to streakDarken on faces turned up (world normal y over
-   * streakUpper), streakLower of that on the rest. The object's dark
-   * areas: brown-black oil slick on the upper faces. */
-  streakDarken: 0.97,
-  streakTint: "#24170e",
-  streakUpper: [0.05, 0.6] as [number, number],
-  streakLower: 0.35,
-  /** Of the darkening that upper faces get even outside the crevices:
-   * the slick is a film over the face, the crevices hold the most. */
-  streakBase: 0.7,
-  /** Fresnel rim along the silhouette. */
-  rim: { color: "#ffffff", power: 4, intensity: 0.7 },
-  /**
-   * Veins: opaque brown-black and deep-blue sheets through the body, the
-   * object's darkest values (the reference spans near-black to blown
-   * white; clear glass alone only spans the pale end). A warped ridged
-   * noise in object space, so they stay put as it turns: thin veins where
-   * the ridge passes `vein`, broad sheets where a second field passes
-   * `sheet`, both weighted toward `side` so they gather off-centre.
-   * Tuned against scripts/verify/crystal-values.mjs.
-   */
-  veins: {
-    scale: 1.5,
-    /** Per-axis stretch of the field (object space): long thin planes,
-     * not blotches. Large on one axis = compressed across it. */
-    stretch: [0.55, 2.4, 0.8] as [number, number, number],
-    warp: 0.45,
-    vein: [0.79, 0.86] as [number, number],
-    sheet: [0.56, 0.6] as [number, number],
-    /** Object-space direction they gather toward, and the falloff (dot). */
-    side: [0.6, 0.35, 0.72] as [number, number, number],
-    sideFalloff: [-0.2, 0.4] as [number, number],
-    /** Near black: DREAM's render lifts blacks ~4 L* over WAKE's. */
-    brown: "#100904",
-    blue: "#040a26",
-    opacity: 0.99,
-  },
+  /** The wet rim: a bright, tight line along the silhouette where the
+   * film catches the light (a high power keeps it a line, not a halo). */
+  rim: { color: "#ffffff", power: 7, intensity: 1.6 },
   /**
    * Hard speculars: narrow lights fixed in view space (the camera is
    * fixed, so they stay where the art direction puts them), added in the
@@ -105,11 +74,12 @@ export const CRYSTAL_MATERIAL = {
    * crease, a hard white line. A grazing-angle term lit whole faces grey.
    */
   speculars: {
-    power: 160,
+    /** Small, hard and bright: the water film catching point lights. */
+    power: 700,
     lights: [
-      { dir: [-0.35, 0.8, 0.5] as [number, number, number], intensity: 5 },
-      { dir: [0.55, 0.6, 0.55] as [number, number, number], intensity: 3 },
-      { dir: [0.0, 0.35, 0.95] as [number, number, number], intensity: 2.5 },
+      { dir: [-0.35, 0.8, 0.5] as [number, number, number], intensity: 9 },
+      { dir: [0.55, 0.6, 0.55] as [number, number, number], intensity: 6 },
+      { dir: [0.0, 0.35, 0.95] as [number, number, number], intensity: 4 },
     ],
     /** fwidth(normal) range that counts as a crease. */
     edge: [0.12, 0.4] as [number, number],
@@ -118,19 +88,17 @@ export const CRYSTAL_MATERIAL = {
     edgeIntensity: 2.2,
   },
   /**
-   * Wet vs frosted: most faces stay polished; a few along the lower
-   * broken edges are matte and eroded. Object space (y from `y[0]` fading
-   * in to full by `y[1]`), broken into patches by noise so only some
-   * faces wear. Worn faces take `roughness` (which also blurs the
-   * refraction through them), a frost lift (rgb * lift[0] + lift[1]) and
-   * no hard speculars.
+   * Unmelted frost: a few patches of the surface the melt has not reached
+   * yet, matte at `roughness` (which also blurs the refraction through
+   * them) with a faint frost lift (rgb * lift[0] + lift[1]) and no hard
+   * speculars. Object space, so they stay on the ice as it turns; `patch`
+   * on the noise sets how much of it (~10%).
    */
-  wear: {
-    y: [-0.35, -0.8] as [number, number],
-    scale: 2.6,
-    patch: [0.42, 0.55] as [number, number],
-    roughness: 0.7,
-    lift: [0.8, 0.16] as [number, number],
+  frost: {
+    scale: 2.2,
+    patch: [0.62, 0.68] as [number, number],
+    roughness: 0.3,
+    lift: [0.94, 0.06] as [number, number],
   },
   /** Internal cloud: ice is never optically empty. */
   cloud: { scale: 0.82, opacity: 0.005 },
@@ -161,7 +129,8 @@ export const CRYSTAL_MATERIAL = {
     dream: { opacity: 0.82, envMapIntensity: 1.2 },
   },
   tint: {
-    wake: { color: "#e8f1f5", attenuationColor: "#d8edf8" },
+    /** Cold: thick parts faintly cyan-blue (attenuationDistance). */
+    wake: { color: "#f4f9fa", attenuationColor: "#bfe6f0" },
     dream: { color: "#c4b5fd", attenuationColor: "#c9bcf2" },
   },
 } as const;
@@ -474,13 +443,12 @@ export function crystalCheapProps(variant: keyof typeof CRYSTAL_MATERIAL.tint) {
   };
 }
 
-/* ── Rim + streak shading on top of drei's transmission material ── */
+/* ── Ice shading on top of drei's transmission material ── */
 
 interface RimUniforms {
   rimColor: { value: THREE.Color };
   rimPower: { value: number };
   rimIntensity: { value: number };
-  streakDarken: { value: number };
   frostRimPower: { value: number };
   clearRoughness: { value: number };
 }
@@ -489,7 +457,6 @@ const shared: RimUniforms = {
   rimColor: { value: new THREE.Color(CRYSTAL_MATERIAL.rim.color) },
   rimPower: { value: CRYSTAL_MATERIAL.rim.power },
   rimIntensity: { value: CRYSTAL_MATERIAL.rim.intensity },
-  streakDarken: { value: CRYSTAL_MATERIAL.streakDarken },
   frostRimPower: { value: CRYSTAL_MATERIAL.frostRimPower },
   clearRoughness: { value: CRYSTAL_MATERIAL.roughnessRange[0] },
 };
@@ -504,17 +471,12 @@ const PATCHED = Symbol("crystalShader");
 const GLASS_MATTE =
   typeof window !== "undefined" && new URLSearchParams(window.location.search).get("crystalview") === "matte";
 const f4 = (n: number) => n.toFixed(4);
-/** streakTint as a GLSL vec3 (linear: the shader works in linear). */
-const STREAK_TINT = (() => {
-  const c = new THREE.Color(CRYSTAL_MATERIAL.streakTint);
-  return `vec3( ${f4(c.r)}, ${f4(c.g)}, ${f4(c.b)} )`;
-})();
 /** A colour (hex: converted to linear) or a raw triple as a GLSL vec3. */
 const glslVec3 = (c: string | [number, number, number]) => {
   const v = typeof c === "string" ? new THREE.Color(c).toArray() : c;
   return `vec3( ${v.map(f4).join(", ")} )`;
 };
-/** Hash value noise + fbm in GLSL, for object-space fields (veins, wear). */
+/** Hash value noise + fbm in GLSL, for object-space fields (frost patches). */
 const NOISE_GLSL = `
 float cHash( vec3 p ) { p = fract( p * 0.3183099 + 0.1 ); p *= 17.0; return fract( p.x * p.y * p.z * ( p.x + p.y + p.z ) ); }
 float cNoise( vec3 x ) {
@@ -540,7 +502,6 @@ function rimUniforms(o?: RimOverride): RimUniforms {
       rimColor: { value: new THREE.Color(o.color ?? CRYSTAL_MATERIAL.rim.color) },
       rimPower: { value: o.power ?? CRYSTAL_MATERIAL.rim.power },
       rimIntensity: { value: o.intensity ?? CRYSTAL_MATERIAL.rim.intensity },
-      streakDarken: shared.streakDarken,
       frostRimPower: shared.frostRimPower,
       clearRoughness: shared.clearRoughness,
     };
@@ -551,7 +512,7 @@ function rimUniforms(o?: RimOverride): RimUniforms {
 
 /**
  * Chain onto the material's own onBeforeCompile (drei's transmission
- * patch) and add a fresnel rim plus the darker film streaks. Uniforms are
+ * patch) and add the wet rim, frost patches and hard speculars. Uniforms are
  * shared objects, so every crystal material reads one config; `rim` gives
  * a different rim only (the Archive's seals need a brighter one to
  * separate from the fog at any distance).
@@ -578,9 +539,7 @@ export function applyCrystalShader(material: THREE.Material | null, rim?: RimOve
   const mtm = material as THREE.Material & { uniforms?: { buffer?: unknown }; defines?: Record<string, string> };
   if (mtm.uniforms?.buffer !== undefined) mtm.defines = { ...(mtm.defines ?? {}), USE_TRANSMISSION: "" };
   const base = material.onBeforeCompile.bind(material);
-  const V = CRYSTAL_MATERIAL.veins;
-  const vSide = new THREE.Vector3(...V.side).normalize().toArray();
-  const W = CRYSTAL_MATERIAL.wear;
+  const W = CRYSTAL_MATERIAL.frost;
   const S = {
     ...CRYSTAL_MATERIAL.speculars,
     lights: CRYSTAL_MATERIAL.speculars.lights.map((l) => ({
@@ -598,15 +557,13 @@ export function applyCrystalShader(material: THREE.Material | null, rim?: RimOve
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "void main() {",
-        `uniform vec3 rimColor;\nuniform float rimPower;\nuniform float rimIntensity;\nuniform float streakDarken;\nuniform float frostRimPower;\nuniform float clearRoughness;\nvarying vec3 vCrystalObj;\n${NOISE_GLSL}\nvoid main() {`,
+        `uniform vec3 rimColor;\nuniform float rimPower;\nuniform float rimIntensity;\nuniform float frostRimPower;\nuniform float clearRoughness;\nvarying vec3 vCrystalObj;\n${NOISE_GLSL}\nvoid main() {`,
       )
       .replace(
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
-        // Wear: matte, eroded faces along the lower broken edges (object
-        // space, broken up by noise); everything else stays wet
-        float wearW = smoothstep( ${f4(W.y[0])}, ${f4(W.y[1])}, vCrystalObj.y )
-          * smoothstep( ${f4(W.patch[0])}, ${f4(W.patch[1])}, cFbm( vCrystalObj * ${f4(W.scale)} + 5.0 ) );
+        // Unmelted frost: a few matte patches (object space); the rest is wet
+        float wearW = smoothstep( ${f4(W.patch[0])}, ${f4(W.patch[1])}, cFbm( vCrystalObj * ${f4(W.scale)} + 5.0 ) );
         #ifndef FLAT_SHADED
         {
           // Clear through the middle, frosted toward the silhouette
@@ -622,34 +579,11 @@ export function applyCrystalShader(material: THREE.Material | null, rim?: RimOve
         `{
           vec3 rimView = isOrthographic ? vec3( 0.0, 0.0, 1.0 ) : normalize( vViewPosition );
           float rimF = pow( 1.0 - clamp( abs( dot( normalize( normal ), rimView ) ), 0.0, 1.0 ), rimPower );
-          float sk = 0.0;
-          #ifdef USE_IRIDESCENCEMAP
-            {
-              // Oil slick: darker and browner on the faces turned up
-              float upW = smoothstep( ${f4(CRYSTAL_MATERIAL.streakUpper[0])}, ${f4(CRYSTAL_MATERIAL.streakUpper[1])}, inverseTransformDirection( normal, viewMatrix ).y );
-              float crevice = texture2D( iridescenceMap, vIridescenceMapUv ).r;
-              float film = mix( crevice, mix( ${f4(CRYSTAL_MATERIAL.streakBase)}, 1.0, crevice ), upW );
-              sk = streakDarken * mix( ${f4(CRYSTAL_MATERIAL.streakLower)}, 1.0, upW ) * film;
-            }
-          #endif
-          // The film dulls the rim too: a white fresnel over it read grey
-          gl_FragColor.rgb += rimColor * rimF * rimIntensity * ( 1.0 - sk );
-          gl_FragColor.rgb = mix( gl_FragColor.rgb, gl_FragColor.rgb * ${STREAK_TINT}, sk );
+          // The wet rim: a bright line along the silhouette
+          gl_FragColor.rgb += rimColor * rimF * rimIntensity;
           {
-            // Veins: opaque dark sheets through the body, gathered off-centre
-            vec3 vp = vCrystalObj * ${f4(V.scale)} * ${glslVec3(V.stretch)};
-            vec3 wp = vp + ${f4(V.warp)} * vec3( cFbm( vp * 1.3 + 11.0 ), cFbm( vp * 1.3 + 23.0 ), cFbm( vp * 1.3 + 37.0 ) );
-            float ridge = 1.0 - abs( 2.0 * cFbm( wp ) - 1.0 );
-            float veinM = smoothstep( ${f4(V.vein[0])}, ${f4(V.vein[1])}, ridge );
-            float sheetM = smoothstep( ${f4(V.sheet[0])}, ${f4(V.sheet[1])}, cFbm( wp * 0.6 + 3.0 ) );
-            float sideW = smoothstep( ${f4(V.sideFalloff[0])}, ${f4(V.sideFalloff[1])}, dot( normalize( vCrystalObj + 1e-4 ), ${glslVec3(vSide as [number, number, number])} ) );
-            float vm = max( veinM, sheetM ) * sideW;
-            vec3 veinCol = mix( ${glslVec3(V.brown)}, ${glslVec3(V.blue)}, smoothstep( 0.35, 0.65, cNoise( vp * 1.1 + 7.0 ) ) );
-            gl_FragColor.rgb = mix( gl_FragColor.rgb, veinCol, vm * ${f4(V.opacity)} );
-          }
-          {
-            // Hard speculars: narrow lights in view space, so wet faces and
-            // upper edges catch small blown-out highlights (on veins too)
+            // Hard speculars: narrow lights in view space, so the wet film
+            // and upper edges catch small blown-out highlights
             vec3 sN = normalize( normal );
             vec3 sV = isOrthographic ? vec3( 0.0, 0.0, 1.0 ) : normalize( vViewPosition );
             float spec = 0.0;
@@ -662,7 +596,7 @@ export function applyCrystalShader(material: THREE.Material | null, rim?: RimOve
             vec3 gN = normalize( vNormal );
             float crease = smoothstep( ${f4(S.edge[0])}, ${f4(S.edge[1])}, length( fwidth( gN ) ) );
             float glint = crease * smoothstep( ${f4(S.edgeUp[0])}, ${f4(S.edgeUp[1])}, inverseTransformDirection( gN, viewMatrix ).y );
-            // Worn faces scatter: a frost lift, and no hard highlight
+            // Frost scatters: a frost lift, and no hard highlight
             gl_FragColor.rgb = mix( gl_FragColor.rgb, gl_FragColor.rgb * ${f4(W.lift[0])} + ${f4(W.lift[1])}, wearW );
             gl_FragColor.rgb += vec3( spec + glint * ${f4(S.edgeIntensity)} ) * ( 1.0 - wearW );
           }
@@ -672,6 +606,6 @@ export function applyCrystalShader(material: THREE.Material | null, rim?: RimOve
       );
   };
   const baseKey = material.customProgramCacheKey.bind(material);
-  material.customProgramCacheKey = () => `${baseKey()}|crystal-rim-v9${GLASS_MATTE ? "|matte" : ""}`;
+  material.customProgramCacheKey = () => `${baseKey()}|crystal-ice-v1${GLASS_MATTE ? "|matte" : ""}`;
   material.needsUpdate = true;
 }

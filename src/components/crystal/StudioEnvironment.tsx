@@ -33,6 +33,8 @@ import { Environment, Lightformer } from "@react-three/drei";
  */
 const KEY = 2.2;
 const EDGE = 3.5;
+/** The pin light: small and hot, for the wet film's hard highlights. */
+const PIN = 14;
 
 const RIG = {
   wake: {
@@ -67,6 +69,10 @@ export default function StudioEnvironment({ variant }: { variant: "wake" | "drea
           ~(0.45, -1) puts the line ~12 deg in, along the right outline.
           In front of the back fill (z -6) so it is not hidden by it */}
       <Lightformer form="rect" intensity={EDGE} position={[2.4, 0.4, -5.2]} scale={[0.3, 9, 1]} color={c.edge} />
+      {/* PIN: a small, very bright card up and front-right. The water film
+          mirrors it as small hard hot spots (the broad KEY only gives a
+          soft sheen); small on purpose, so it never becomes a wash */}
+      <Lightformer form="rect" intensity={PIN} position={[2.6, 3.4, 4.2]} scale={[0.35, 0.35, 1]} color={c.edge} />
       {/* BOUNCE: wide low card below */}
       <Lightformer form="rect" intensity={bounceI} position={[0, -4, 0.4]} scale={[9, 5, 1]} color={c.bounce} />
       {/* SURROUNDS: soft grey behind and to the left so nothing reflects black */}
