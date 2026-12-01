@@ -7,6 +7,7 @@ import { headerBandBottom } from "./headerBand";
 import { MeshTransmissionMaterial, useFBO } from "@react-three/drei";
 import * as THREE from "three";
 import { useFractureStore } from "@/store/useFractureStore";
+import { ICE, bubbleMaterial, buildIceDetail, causticTexture, featherTexture } from "./iceDetail";
 import { getCrystalPose } from "@/hooks/useCrystalPose";
 import { crystalEvents, setCrystalBoundRadius, setCrystalTimeOverride } from "@/hooks/crystalState";
 import { useCrystalSound } from "@/hooks/useCrystalSound";
@@ -364,6 +365,20 @@ const BACKLIGHT = {
 const _blInvQ = new THREE.Quaternion();
 const GLOW_PULSE = 0.053;
 
+/**
+ * The caustic: light focused through the ice onto the page, a small bright
+ * patch inside the warm pool, under its centre (iceDetail causticTexture).
+ * Additive, so on the paper it reads as brighter paper; a slow shimmer.
+ */
+const CAUSTIC = {
+  // On the spin axis: anywhere off it, the spin swings it sideways
+  position: [0, -1.34, 0] as [number, number, number],
+  scale: [1.15, 0.34] as [number, number],
+  wake: { color: "#fff4e2", opacity: 0.85 },
+  dream: { color: "#e8dcff", opacity: 0.7 },
+  shimmer: 0.15,
+} as const;
+
 /* ── Component ───────────────────────────────────────────────── */
 
 interface GlassCrystalProps {
@@ -411,6 +426,12 @@ function buildInclusions(seed: number, count: number, maxR: number): InclusionDa
 /* ── Component ───────────────────────────────────────────────── */
 
 const _inclusionGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 4, 1);
+/** Bubbles and beads: unit spheres, scaled per instance. */
+const _bubbleGeo = new THREE.IcosahedronGeometry(1, 2);
+/** Fracture planes: a unit quad, sized per plane. */
+const _fractureGeo = new THREE.PlaneGeometry(1, 1);
+/** Bubbles and cracks draw after the glass, without depth test (see JSX). */
+const ICE_OVER = 5;
 const CLOUD = CRYSTAL_MATERIAL.cloud;
 
 /**
@@ -482,7 +503,7 @@ const GlassCrystal = forwardRef<THREE.Group, GlassCrystalProps>(
       () => ({
         ...timed("crystal: intact glass props (textures)", () => crystalGlassProps(variant, "intact", gfx)),
         ...(DEBUG?.freeze != null ? { temporalDistortion: 0 } : {}),
-        // Rim + streak shading chained onto drei's own shader patch
+        // Ice shading (rim, frost, speculars) chained onto drei's own shader patch
         ref: (m: unknown) => {
           applyCrystalShader(m as THREE.Material | null);
           // For scene/warm.ts: the intact glass (arrival test hook), which
@@ -516,6 +537,11 @@ const GlassCrystal = forwardRef<THREE.Group, GlassCrystalProps>(
     const glowTex = useMemo(() => createGlowTexture(128), []);
     const poolTex = useMemo(() => createPoolTexture(128), []);
     const inclusions = useMemo(() => buildInclusions(seed, INCLUSION_COUNT, R), [seed]);
+    // Melting ice: bubbles and white cracks inside, beads of water below
+    const ice = useMemo(() => timed("crystal: ice detail", () => buildIceDetail(intactGeo, seed)), [intactGeo, seed]);
+    const featherTex = useMemo(() => [featherTexture(seed), featherTexture(seed + 1)], [seed]);
+    const causticTex = useMemo(() => causticTexture(seed), [seed]);
+    const bubbleMat = useMemo(() => bubbleMaterial(ICE.bubbles.opacity), []);
     // Hero logo size: HERO_LOGO_FILL of the intact crystal's smallest side,
     // computed from the mesh (its thinnest caliper is still wider, so the
     // logo never pokes out of the silhouette at any angle)
@@ -617,6 +643,10 @@ const GlassCrystal = forwardRef<THREE.Group, GlassCrystalProps>(
     const intactCloudRef = useRef<THREE.Mesh>(null);
     const shardCloudRefs = useRef<(THREE.Group | null)[]>([]);
     const glowRef = useRef<THREE.Sprite>(null);
+    const bubbleRef = useRef<THREE.InstancedMesh>(null);
+    const beadRef = useRef<THREE.InstancedMesh>(null);
+    const fractureRef = useRef<THREE.Group>(null);
+    const causticRef = useRef<THREE.Sprite>(null);
     const backlightRef = useRef<THREE.Sprite>(null);
     const showShardsRef = useRef(false);
     const _invQ = useRef(new THREE.Quaternion());
@@ -644,6 +674,23 @@ const GlassCrystal = forwardRef<THREE.Group, GlassCrystalProps>(
       inclusionRef.current.instanceMatrix.needsUpdate = true;
     }, [inclusions]);
 
+    useEffect(() => {
+      // Test hook: what the ice holds
+      if (active && variant === "wake") {
+        (window as unknown as { __ice?: object }).__ice = { bubbles: ice.bubbles.length, fractures: ice.fractures.length, beads: ice.beads.length };
+      }
+      const b = bubbleRef.current;
+      if (b) {
+        ice.bubbles.forEach((m, i) => b.setMatrixAt(i, m));
+        b.instanceMatrix.needsUpdate = true;
+      }
+      const d = beadRef.current;
+      if (d) {
+        ice.beads.forEach((m, i) => d.setMatrixAt(i, m));
+        d.instanceMatrix.needsUpdate = true;
+      }
+    }, [ice, active, variant]);
+
     useFrame((state, rawDelta) => {
       const fade = getCrystalPose().fade;
       // Test hook (window.__crystalBox): the live variant's glass meshes
@@ -668,6 +715,10 @@ const GlassCrystal = forwardRef<THREE.Group, GlassCrystalProps>(
         for (const g of shardCloudRefs.current) if (g) g.visible = false;
         if (glowRef.current) glowRef.current.visible = false;
         if (backlightRef.current) backlightRef.current.visible = false;
+        if (bubbleRef.current) bubbleRef.current.visible = false;
+        if (beadRef.current) beadRef.current.visible = false;
+        if (fractureRef.current) fractureRef.current.visible = false;
+        if (causticRef.current) causticRef.current.visible = false;
         for (let i = 0; i < shards.length; i++) {
           const m = shardMeshRefs.current[i];
           if (m) m.visible = false;
@@ -764,6 +815,40 @@ const GlassCrystal = forwardRef<THREE.Group, GlassCrystalProps>(
       if (ic) {
         ic.visible = !mergedHidden || assembled;
         setCloudOpacity(ic, (assembled ? 1 : 1 - crossfade) * fade * cloudK);
+      }
+
+      // Ice detail follows the intact crystal (gone while it is broken)
+      {
+        const k = (assembled ? 1 : 1 - crossfade) * fade;
+        const show = !mergedHidden || assembled;
+        const bub = bubbleRef.current;
+        if (bub) {
+          bub.visible = show;
+          bub.scale.setScalar(arriveS);
+          (bub.material as THREE.ShaderMaterial).uniforms.opacity.value = ICE.bubbles.opacity * k;
+        }
+        const bead = beadRef.current;
+        if (bead) {
+          bead.visible = show;
+          bead.scale.setScalar(arriveS);
+          (bead.material as THREE.Material).opacity = ICE.beads.opacity * k;
+        }
+        const fr = fractureRef.current;
+        if (fr) {
+          fr.visible = show;
+          fr.scale.setScalar(arriveS);
+          fr.traverse((o) => {
+            const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+            if (m) m.opacity = ICE.fractures.opacity * k;
+          });
+        }
+        const cs = causticRef.current;
+        if (cs) {
+          cs.visible = show;
+          const t = DEBUG?.freeze ?? elapsed;
+          (cs.material as THREE.SpriteMaterial).opacity =
+            CAUSTIC[variant].opacity * (1 - CAUSTIC.shimmer + CAUSTIC.shimmer * Math.sin(t * 1.3)) * k;
+        }
       }
 
       if (glowRef.current) {
@@ -1132,6 +1217,53 @@ const GlassCrystal = forwardRef<THREE.Group, GlassCrystalProps>(
         <sprite ref={glowRef} position={[0, POOL.y, 0]} scale={[POOL.scale[0], POOL.scale[1], 1]}>
           <spriteMaterial map={poolTex} color={POOL[variant].color} transparent opacity={POOL[variant].opacity} depthWrite={false} />
         </sprite>
+
+        {/* The caustic: light focused through the ice (CAUSTIC) */}
+        <sprite ref={causticRef} position={CAUSTIC.position} scale={[CAUSTIC.scale[0], CAUSTIC.scale[1], 1]}>
+          <spriteMaterial
+            map={causticTex}
+            color={CAUSTIC[variant].color}
+            transparent
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+          />
+        </sprite>
+
+        {/* Trapped air. Drawn over the glass (ICE_OVER): through the full
+            refraction the glass samples the backdrop too far from its middle
+            for anything inside to show. Its refracted copy shows as well */}
+        <instancedMesh ref={bubbleRef} args={[_bubbleGeo, bubbleMat, ice.bubbles.length]} frustumCulled={false} renderOrder={ICE_OVER} />
+
+        {/* Feathery white fracture planes inside the body */}
+        <group ref={fractureRef} renderOrder={ICE_OVER}>
+          {ice.fractures.map((f, i) => (
+            <mesh key={i} matrix={f.matrix} matrixAutoUpdate={false} geometry={_fractureGeo} renderOrder={ICE_OVER}>
+              <meshBasicMaterial
+                map={featherTex[f.texture]}
+                color="#ffffff"
+                transparent
+                opacity={ICE.fractures.opacity}
+                side={THREE.DoubleSide}
+                depthWrite={false}
+                depthTest={false}
+              />
+            </mesh>
+          ))}
+        </group>
+
+        {/* Beads of water hanging at the lower silhouette */}
+        <instancedMesh ref={beadRef} args={[_bubbleGeo, undefined, ice.beads.length]} frustumCulled={false}>
+          <meshPhysicalMaterial
+            color="#e6f4f8"
+            roughness={0.02}
+            clearcoat={1}
+            clearcoatRoughness={0.02}
+            envMapIntensity={3}
+            transparent
+            opacity={ICE.beads.opacity}
+            depthWrite={false}
+          />
+        </instancedMesh>
 
         {/* Backlight: drawn only in the intact backdrop pass (see BACKLIGHT) */}
         <sprite ref={backlightRef} visible={false} scale={[BACKLIGHT.size, BACKLIGHT.size, 1]}>
