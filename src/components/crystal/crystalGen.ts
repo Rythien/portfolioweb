@@ -51,6 +51,65 @@ export const RELIEF_CLEAR = 0.08;
 /** Largest bounding-box side in world units; matches the previous rock so
  * hover radius, park layout and logo sizing keep their tuning. */
 export const TARGET_SIZE = 2.426;
+/**
+ * Melt. Ice left out melts: its edges round off and its surface scallops
+ * into shallow bowls. A few faces are FRESH BREAKS instead: flat, hard
+ * edged, no scallops. The contrast is what reads as ice, not glass.
+ *
+ * MELT_ROUND (pre-fit units): a melted cut is eased onto its plane over
+ * this distance instead of clamped to it, so its edges round and its face
+ * domes a little. The first BREAK_PLANES clip planes stay hard (the
+ * breaks). Dimples: DIMPLE_COUNT seeded bowls on the sphere, angular radius
+ * DIMPLE_RADIUS, depth DIMPLE_DEPTH, up to DIMPLE_UP times deeper on the
+ * upper side; neighbours meet at ridges (the deepest bowl wins: scallops,
+ * not a smooth sum). None within BREAK_CLEAR of a break face.
+ */
+export const MELT_ROUND = 0.12;
+export const BREAK_PLANES = 2;
+export const BREAK_CLEAR = 0.08;
+export const DIMPLE_COUNT = 26;
+export const DIMPLE_RADIUS: [number, number] = [0.22, 0.48];
+export const DIMPLE_DEPTH: [number, number] = [0.018, 0.045];
+export const DIMPLE_UP = 1.8;
+
+interface Dimple {
+  c: THREE.Vector3;
+  cosR: number;
+  r: number;
+  depth: number;
+}
+
+let _dimples: Dimple[] | null = null;
+function dimples(): Dimple[] {
+  if (_dimples) return _dimples;
+  const rng = mulberry32(SEED + 4242);
+  const out: Dimple[] = [];
+  for (let i = 0; i < DIMPLE_COUNT; i++) {
+    const th = Math.acos(2 * rng() - 1);
+    const ph = 2 * Math.PI * rng();
+    const c = new THREE.Vector3(Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph));
+    const r = DIMPLE_RADIUS[0] + rng() * (DIMPLE_RADIUS[1] - DIMPLE_RADIUS[0]);
+    const up = 1 + (DIMPLE_UP - 1) * Math.min(1, Math.max(0, (c.y + 0.2) / 0.8));
+    const depth = (DIMPLE_DEPTH[0] + rng() * (DIMPLE_DEPTH[1] - DIMPLE_DEPTH[0])) * up;
+    out.push({ c, cosR: Math.cos(r), r, depth });
+  }
+  _dimples = out;
+  return out;
+}
+
+/** The scalloped melt at unit direction v: <= 0, the deepest bowl there. */
+function dimpleAt(v: THREE.Vector3): number {
+  let d = 0;
+  for (const b of dimples()) {
+    const cos = v.dot(b.c);
+    if (cos <= b.cosR) continue;
+    const t = Math.acos(Math.min(1, cos)) / b.r;
+    const bowl = (1 - t * t) * (1 - t * t);
+    d = Math.min(d, -b.depth * bowl);
+  }
+  return d;
+}
+
 /** Faces meeting sharper than this get split normals (crisp cut edges). */
 export const CREASE_DEG = 30;
 export const SHARD_COUNT = 10;
@@ -166,20 +225,35 @@ function unwrapSeam(us: number[]): number[] {
   return us.map((u) => (u < 0.5 ? u + 1 : u));
 }
 
-/** Coarse chunk shape at a unit-sphere vertex: fbm, axis scale, clip. */
+/** Coarse chunk shape at a unit-sphere vertex: fbm, axis scale, cuts
+ * (melted ones rounded, breaks hard), scallops. */
 function coarsePoint(v: THREE.Vector3, planes: ClipPlane[]): THREE.Vector3 {
   // Displace along the (radial) normal by seeded fbm
   const r = 1 + FBM_AMP * (2 * fbm(v.x * FBM_FREQ, v.y * FBM_FREQ, v.z * FBM_FREQ, SEED) - 1);
   const q = v.clone().multiplyScalar(r);
   q.set(q.x * AXIS_SCALE[0], q.y * AXIS_SCALE[1], q.z * AXIS_SCALE[2]);
-  // Project anything past a plane back onto it: flat cuts, ridges kept.
-  // Repeated so a vertex past two planes ends up inside both.
+  // Cuts. A break: anything past the plane is projected back onto it (flat,
+  // hard edges). A melted cut: what reaches within MELT_ROUND of the plane
+  // is eased toward it, never past (rounded edge, slightly domed face).
+  // Eased once (easing again would melt further), then repeated hard so a
+  // vertex past two planes ends up inside both.
   for (let it = 0; it < 4; it++) {
-    for (const pl of planes) {
+    planes.forEach((pl, i) => {
       const over = q.dot(pl.n) - pl.d;
-      if (over > 0) q.addScaledVector(pl.n, -over);
-    }
+      if (i < BREAK_PLANES || it > 0) {
+        if (over > 0) q.addScaledVector(pl.n, -over);
+      } else if (over > -MELT_ROUND) {
+        const eased = -MELT_ROUND * Math.exp(-(over + MELT_ROUND) / MELT_ROUND);
+        q.addScaledVector(pl.n, eased - over);
+      }
+    });
   }
+  // Scallops, radially, kept off the breaks (fresh faces are not melted)
+  let breakClear = Infinity;
+  for (let i = 0; i < BREAK_PLANES; i++) breakClear = Math.min(breakClear, planes[i].d - q.dot(planes[i].n));
+  const bt = Math.min(1, Math.max(0, breakClear / BREAK_CLEAR));
+  const dip = dimpleAt(v) * bt * bt * (3 - 2 * bt);
+  if (dip < 0) q.multiplyScalar((q.length() + dip) / q.length());
   return q;
 }
 
