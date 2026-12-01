@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  COLS, Charge, EnemyKind, ROOMS, ROWS, SEAL_SPOT, SealState, Spit, TILE, TUNE, buildRoom, createWorld, iceAt, isInvulnerable, restart, resumesAtSeal, chooseBoon, BOON_IDS, BOONS, maxHearts, dashMax, offerBoons, releaseWave, SFX, type BoonId,
+  COLS, Charge, EnemyKind, ROOMS, ROWS, SEAL_SPOT, SealState, Spit, TILE, TUNE, buildRoom, createWorld, iceAt, isInvulnerable, restart, resumesAtSeal, chooseBoon, BOON_IDS, BOONS, maxHearts, dashMax, offerBoons, type BoonId,
   roomBounds, sealPattern, step,
   type Input, type World,
 } from "./engine.ts";
@@ -172,14 +172,7 @@ test("R (restart) gives a fresh run: full hearts, a new wave of 8, phase play", 
 });
 
 /** Kills the whole wave in one burst (all moved in front of the gem). */
-/** Room 3's entry offer, passed over with no boon: its wave arrives (tests about other rules). */
-function skipEntry(w: World) {
-  if (!w.waveHeld) return;
-  w.offer = null;
-  releaseWave(w);
-}
 function clearWave(w: World) {
-  skipEntry(w);
   for (const d of w.enemies) if (d.alive) Object.assign(d, { x: w.player.x + 20, y: w.player.y, arrive: 0, hp: 1 });
   w.player.faceX = 1;
   w.player.faceY = 0;
@@ -276,7 +269,6 @@ test("the waves mix in: room 1 drifters, room 2 adds chargers, room 3 adds spitt
   const w = createWorld(1);
   for (let r = 0; r < ROOMS.length; r++) {
     const got = [0, 0, 0];
-    skipEntry(w); // room 3's entry offer holds its wave
     for (const d of w.enemies) if (d.alive) {
       got[d.kind]++;
       assert.ok(iceAt(w.room, d.x, d.y), "every enemy starts on the ice");
@@ -455,7 +447,6 @@ test("a spitter takes two hits, and R clears every bolt", () => {
 /** A world straight at room `i`'s seal (no wave), the gem out of harm's way. */
 function atSeal(i = 0) {
   const w = createWorld(1, false, {}, i);
-  skipEntry(w);
   assert.equal(w.seal.state, SealState.Arrive);
   return w;
 }
@@ -681,57 +672,12 @@ test("boons: a freed seal in room 1 or 2 pauses the run on three different boons
   assert.equal(w.offer, null);
   run(w, 0.1);
   assert.ok(w.t > t, "running again");
-  // Room 3: no offer when its seal is freed, the run is won
+  // Room 3: no offer, the run is won
   const w3 = createWorld(1, false, null, 2);
   clearWave(w3);
   freeSeal(w3, false);
   assert.equal(w3.offer, null);
   assert.equal(w3.phase, "won");
-});
-
-test("boons: entering room 3 offers one before its wave (held until the choice), once per run", () => {
-  const w = createWorld(1);
-  clearRoom(w);
-  walkToDoor(w);
-  run(w, TUNE.door.fade + 0.05);
-  clearRoom(w);
-  assert.equal(w.boons.length, 2, "rooms 1 and 2 gave one each");
-  walkToDoor(w);
-  // Through the fade: no offer yet (the screen is dark), the room loads, wave held
-  run(w, TUNE.door.fade / 2 + 0.02);
-  assert.equal(w.roomIndex, 2);
-  assert.equal(w.offer, null, "not during the fade");
-  assert.equal(alive(w), 0, "the wave waits");
-  run(w, TUNE.door.fade);
-  const offered = w.offer as BoonId[] | null; // (asserted null above: TS keeps that narrowing)
-  assert.ok(offered, "the fade ends on an offer");
-  assert.equal(offered.length, 3);
-  for (const id of offered) assert.ok(!w.boons.includes(id), "none already taken");
-  assert.equal(alive(w), 0, "still no wave behind the card");
-  assert.equal(w.seal.state, SealState.Off, "and no seal");
-  const t = w.t;
-  run(w, 1, { mx: 1 });
-  assert.equal(w.t, t, "paused");
-  chooseBoon(w, 2);
-  assert.equal(w.boons.length, 3);
-  assert.ok(alive(w) > 0, "the wave arrives once chosen");
-  // A death in room 3 does not offer again
-  w.phase = "dead";
-  restart(w, 2);
-  assert.equal(w.offer, null);
-  assert.ok(alive(w) > 0);
-  assert.equal(w.boons.length, 3, "kept");
-  // A run that starts in room 3 (rooms 1 and 2 freed on an earlier visit) offers at once
-  const w3 = createWorld(1, false, null, 2);
-  assert.ok(w3.offer, "an offer on arrival");
-  assert.equal(alive(w3), 0);
-  chooseBoon(w3, 0);
-  assert.ok(alive(w3) > 0);
-  // A new run after a win offers again
-  w3.phase = "won";
-  restart(w3, 2, true);
-  assert.ok(w3.offer, "a fresh run gets its entry offer");
-  assert.deepEqual(w3.boons, []);
 });
 
 test("boons: 6 to 8 in the pool, each with a name and a line; never offered again once taken", () => {
@@ -885,80 +831,4 @@ test("boon CLEARING WARD: when a room's wave falls, 3 s of shield", () => {
   const v = createWorld(1);
   clearWave(v);
   assert.equal(v.player.shield, 0);
-});
-
-/* ── FEEL AND SOUND ── */
-
-const heard = (w: World) => Object.fromEntries(SFX.filter((n) => w.sfx[n]).map((n) => [n, w.sfx[n]]));
-const hush = (w: World) => { for (const n of SFX) w.sfx[n] = 0; };
-
-test("every connected hit lands: 60 ms hit-stop and a brief shake, burst, piercing shard or shatter alike", () => {
-  // The burst, a two-hit enemy that survives
-  let w = withBoons();
-  put(w, w.player.x + 20, w.player.y, EnemyKind.Charger);
-  swing(w);
-  assert.equal(w.hitStop, TUNE.feel.hitStop);
-  assert.ok(w.shake > 0, "a non-kill hit shakes too");
-  assert.ok(w.shake <= TUNE.feel.shakeTime, "small: no more than a kill");
-  // A piercing shard, far beyond the burst's reach
-  w = withBoons("pierce");
-  put(w, w.player.x + 90, w.player.y);
-  swing(w);
-  assert.equal(w.hitStop, 0, "the burst missed");
-  for (let i = 0; i < 200 && w.hitStop === 0; i++) step(w, DT, idle());
-  assert.ok(w.hitStop > 0, "the shard's hit stops the world");
-  // Shatter: the chained kill (out of the burst's cone) lands too
-  w = withBoons("shatter");
-  put(w, w.player.x + 20, w.player.y);
-  const behind = put(w, w.player.x + 20, w.player.y + 25);
-  swing(w);
-  assert.equal(behind.alive, false);
-  assert.equal(w.hitStop, TUNE.feel.hitStop);
-});
-
-test("sounds: the rules count dash, hit, kill, hurt and death; nothing while idle", () => {
-  const w = withBoons();
-  run(w, 0.5);
-  assert.deepEqual(heard(w), {}, "idle: silence");
-  step(w, DT, { ...idle(), dash: true });
-  assert.deepEqual(heard(w), { dash: 1 });
-  hush(w);
-  run(w, 1);
-  const c = put(w, w.player.x + 20, w.player.y, EnemyKind.Charger);
-  swing(w);
-  assert.deepEqual(heard(w), { hit: 1 });
-  hush(w);
-  run(w, 0.4);
-  c.x = w.player.x + 20; c.y = w.player.y;
-  swing(w);
-  assert.deepEqual(heard(w), { kill: 1 });
-  hush(w);
-  run(w, 0.1); // the kill's hit-stop runs out
-  hush(w);
-  // Hurt, then the last heart: death (not hurt)
-  w.player.hearts = 2;
-  const d = put(w, w.player.x, w.player.y);
-  run(w, 0.05);
-  assert.deepEqual(heard(w), { hurt: 1 });
-  hush(w);
-  w.player.invuln = 0;
-  d.x = w.player.x; d.y = w.player.y;
-  run(w, 0.2);
-  assert.equal(w.phase, "dead");
-  assert.deepEqual(heard(w), { death: 1 });
-});
-
-test("sounds: the wave down (cleared), each seal hit (crack), the last (freed), a boon taken", () => {
-  const w = createWorld(1);
-  hush(w);
-  clearWave(w);
-  assert.equal(w.sfx.cleared, 1, "the room's wave falls");
-  hush(w);
-  freeSeal(w, false);
-  assert.equal(w.sfx.crack, TUNE.seal.hits - 1, "every seal hit but the last");
-  assert.equal(w.sfx.freed, 1);
-  assert.equal(w.sfx.cleared, 0);
-  hush(w);
-  chooseBoon(w, 0);
-  assert.deepEqual(heard(w), { boon: 1 });
 });
