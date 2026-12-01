@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useSyncExternalStore } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
 import { MeshTransmissionMaterial, Text, useGLTF, useTexture } from "@react-three/drei";
 import * as THREE from "three";
@@ -56,11 +56,23 @@ const LINE = "Designing interfaces that breathe";
 
 function Crystal({ c, ry }: { c: Candidate; ry: number }) {
   const gltf = useGLTF(`/lab-candidates/${c.mesh}/${c.mesh}.gltf`);
-  const [value, rough, normal] = useTexture([
-    `/lab-candidates/${c.maps}/value.jpg`,
-    `/lab-candidates/${c.maps}/rough.jpg`,
-    `/lab-candidates/${c.maps}/normal.jpg`,
-  ]);
+  const [value, rough, normal] = useTexture(
+    [
+      `/lab-candidates/${c.maps}/value.jpg`,
+      `/lab-candidates/${c.maps}/rough.jpg`,
+      `/lab-candidates/${c.maps}/normal.jpg`,
+    ],
+    (loaded) => {
+      const [v, ...data] = loaded as THREE.Texture[];
+      for (const t of loaded as THREE.Texture[]) {
+        // glTF convention: no flip (projected UVs do not care); tileable maps repeat
+        t.flipY = false;
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      }
+      v.colorSpace = THREE.SRGBColorSpace;
+      for (const t of data) t.colorSpace = THREE.NoColorSpace;
+    },
+  );
   const visH = 2 * CAM_Z * Math.tan(((FOV / 2) * Math.PI) / 180);
   const size = visH * HERO_SHARE;
 
@@ -95,18 +107,6 @@ function Crystal({ c, ry }: { c: Candidate; ry: number }) {
     const tris = (g.index ? g.index.count : g.getAttribute("position").count) / 3;
     return { geometry: g, tris };
   }, [gltf, size, c.uv]);
-
-  useMemo(() => {
-    for (const t of [value, rough, normal]) {
-      // glTF convention: no flip (projected UVs do not care); tileable maps repeat
-      t.flipY = false;
-      t.wrapS = t.wrapT = THREE.RepeatWrapping;
-      t.needsUpdate = true;
-    }
-    value.colorSpace = THREE.SRGBColorSpace;
-    rough.colorSpace = THREE.NoColorSpace;
-    normal.colorSpace = THREE.NoColorSpace;
-  }, [value, rough, normal, c.uv]);
 
   useEffect(() => {
     (window as unknown as { __candidate?: object }).__candidate = { tris, mesh: c.mesh, maps: c.maps };
@@ -145,11 +145,13 @@ function Ready() {
   return null;
 }
 
+const noSubscribe = () => () => {};
+
 export default function CandidateStage() {
-  // Read after mount: the page is prerendered without a query
-  const [q, setQ] = useState<URLSearchParams | null>(null);
-  useEffect(() => setQ(new URLSearchParams(window.location.search)), []);
-  if (!q) return null;
+  // The query, client-side only (the page is prerendered without one)
+  const search = useSyncExternalStore(noSubscribe, () => window.location.search, () => null);
+  if (search === null) return null;
+  const q = new URLSearchParams(search);
   const id = q.get("c") ?? "rock_07";
   const ry = Number(q.get("ry") ?? 0.6);
   const c = CANDIDATES[id];
