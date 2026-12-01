@@ -117,20 +117,6 @@ export const MODE = {
   color: DURATION.grand / 2,
 } as const;
 
-/**
- * The first-visit veil (Preloader.tsx; globals.css "The veil" mirrors it as
- * --dur-veil-*). A fixed timeline that never waits on anything: the column
- * rules draw in over `rules`, the counter and the shards' gather finish
- * and the surface has cleared at `timeline`, then the veil lifts; `cap`
- * is the whole of it, the most it can ever take. Reduced motion: one fade.
- */
-export const VEIL = {
-  timeline: DURATION.grand,
-  rules: DURATION.grand / 2,
-  cap: DURATION.grand + 0.3,
-  reduced: 0.3,
-} as const;
-
 /** Input feedback, in seconds. Faster than choreography on purpose. */
 export const FEEDBACK = {
   /** Things glued to the pointer (cursor dot, kinetic weight). */
