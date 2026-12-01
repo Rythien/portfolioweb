@@ -59,3 +59,6 @@ scripts/capture/*.local.json
 # Other tools / local scratch
 .gemini/
 scripts/_support*.mjs
+
+# Hero crystal candidates (scripts/gen/lab-candidates.mjs): compared, not shipped
+/public/lab-candidates/
