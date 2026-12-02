@@ -213,6 +213,12 @@ export const VELOCITY = {
   /** Footer ticker: extra timeScale per px/s on top of 1 (never below 1). */
   tickerPerPx: 1 / 1200,
   tickerMax: 4,
+  /** Case-study media (WarpMedia): the bow and the scale peak at this
+   * speed, px/s, and hold there above it (the clamp that keeps the sheet
+   * from tearing). The bend settles on QUICK's duration. */
+  warpFull: 2400,
+  /** Case-study media: scale at full speed, never more. */
+  warpScaleMax: 1.02,
 } as const;
 
 /**

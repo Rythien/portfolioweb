@@ -17,30 +17,17 @@ import {
 } from "@/lib/motion";
 import { getLenis } from "@/lib/scroll";
 import Swap from "@/components/ui/Swap";
-import { projects, projectCounter, type Project } from "@/content/projects";
+import { projects, projectCounter } from "@/content/projects";
 import ProjectVideo from "@/components/ui/ProjectVideo";
 import ToolLogos from "@/components/ui/ToolLogos";
 import { useThemeStore } from "@/store/useThemeStore";
+import TitleWithAccent from "@/components/ui/TitleWithAccent";
 import RecoveredMark from "@/components/ui/RecoveredMark";
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
 
 /** Horizontal pan only where there is room for it and motion is welcome. */
 const HORIZONTAL = "(min-width: 1024px) and (prefers-reduced-motion: no-preference)";
-
-function TitleWithAccent({ project }: { project: Project }) {
-  const { title, titleAccent } = project;
-  if (!titleAccent) return <>{title}</>;
-  const idx = title.indexOf(titleAccent);
-  if (idx === -1) return <>{title}</>;
-  return (
-    <>
-      {title.slice(0, idx)}
-      <span className="accent-word">{titleAccent}</span>
-      {title.slice(idx + titleAccent.length)}
-    </>
-  );
-}
 
 export default function Works() {
   const sectionRef = useRef<HTMLElement | null>(null);
