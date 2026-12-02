@@ -10,6 +10,7 @@ import { useFractureStore } from "@/store/useFractureStore";
 import { ease } from "@/lib/motion";
 import { stepSpring, zetaForOvershoot, type Spring } from "@/motion/spring";
 import { mobileMarqueeTopPx } from "@/components/scene/marqueeLayout";
+import { worksState } from "@/components/works/worksState";
 
 function smoothstep(a: number, b: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -428,7 +429,9 @@ export function tickCrystalPose(
 
   // The crystal system leaves with Works; on narrow viewports there is
   // no empty column, so it also sits out About/Disciplines onward
-  let fadeTarget = 1 - smoothstep(0.86, 0.985, rawS);
+  // ... and earlier still where Works' own shards take over from it
+  // (components/works: they converge back into it at the list's end)
+  let fadeTarget = Math.min(1 - smoothstep(0.86, 0.985, rawS), 1 - worksState.takeover);
   if (narrow || noRoom) fadeTarget = Math.min(fadeTarget, 1 - posP);
   _d.fade += (fadeTarget - _d.fade) * (1 - Math.exp(-6 * delta));
 

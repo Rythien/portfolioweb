@@ -23,6 +23,7 @@ import ToolLogos from "@/components/ui/ToolLogos";
 import { useThemeStore } from "@/store/useThemeStore";
 import TitleWithAccent from "@/components/ui/TitleWithAccent";
 import RecoveredMark from "@/components/ui/RecoveredMark";
+import WorksChoreo from "@/components/works/WorksChoreo";
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
 
@@ -318,6 +319,11 @@ export default function Works() {
           ))}
         </div>
       </div>
+      {/* The converge stage: one viewport after the list, where the shards
+          that drifted across it come back together into the crystal
+          (WorksChoreo, worksState.c) */}
+      <div id="works-converge" aria-hidden="true" className="h-[100svh]" />
+      <WorksChoreo />
     </section>
   );
 }
