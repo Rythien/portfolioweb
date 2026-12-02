@@ -11,6 +11,7 @@ changes their own view.
 | `nopreload=1` | `common/Preloader.tsx` | Skips the preloader. | almost every script |
 | `mode=wake\|dream` | `store/useThemeStore.ts` | Starts in that mode. In DREAM the game (THE VOID) opens at once. | most scripts |
 | `noarchive=1` | `archive/ArchiveSlot.tsx` | Keeps the DREAM page visible instead of opening the game (DREAM hero and finish shots, logo tests). | `shot/crystal`, `shot/hero-logos`, `verify/logo-contrast`, `verify/glass-tone`, `verify/freeing`, `verify/ending`, `perf/*` |
+| `warp=off` | `case-study/warp/WarpStage.tsx` | Case studies keep their plain `<img>` and `<video>` (the reduced-motion / no-WebGL fallback) instead of the bending WebGL planes. | `shot/warp-capture` |
 | `dream=archive` | `archive/ArchiveSlot.tsx` | TEMPORARY (2026-11-26 to 2026-12-03): opens the retired 3D Archive instead of THE VOID. Every Archive switch below needs it. (`dream=void`, the old opt-in, is now a no-op.) | none yet: Archive scripts predate it |
 
 ## THE VOID
