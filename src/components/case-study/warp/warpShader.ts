@@ -17,6 +17,10 @@
  * The same vertex shader draws the shadow, a pass under the panel grown by
  * WARP.spread and dropped by WARP.drop, so the shadow bows with the sheet.
  *
+ * A video plane shows its poster (uPoster, decoded like a still) until the
+ * video has presented a frame, then crossfades to it (uMix): the video
+ * texture is empty until that first frame, and drawing it would be black.
+ *
  * Colour: the texture is sampled raw (NoColorSpace) and written raw (no
  * colorspace chunk, no tone mapping), so a plane at rest shows the same
  * bytes as the <img> it replaces.
@@ -85,6 +89,8 @@ const VERTEX = /* glsl */ `
 
 const MEDIA_FRAGMENT = /* glsl */ `
   uniform sampler2D uTex;
+  uniform sampler2D uPoster;
+  uniform float uMix;
   uniform vec2 uCover;
   uniform float uReveal;
   uniform float uBowN;
@@ -103,10 +109,13 @@ const MEDIA_FRAGMENT = /* glsl */ `
     float yn = vUv.y * 2.0 - 1.0;
     float ca = uAberration * abs(uBowN) * smoothstep(0.55, 1.0, abs(yn)) * vAcross;
     vec2 d = vec2(0.0, ca * sign(yn));
-    float r = texture2D(uTex, uv + d).r;
-    float g = texture2D(uTex, uv).g;
-    float b = texture2D(uTex, uv - d).b;
-    gl_FragColor = vec4(r, g, b, 1.0);
+    vec3 c = vec3(texture2D(uTex, uv + d).r, texture2D(uTex, uv).g, texture2D(uTex, uv - d).b);
+    // A still has no poster: uMix stays 1 and the poster is never sampled
+    if (uMix < 1.0) {
+      vec3 p = vec3(texture2D(uPoster, uv + d).r, texture2D(uPoster, uv).g, texture2D(uPoster, uv - d).b);
+      c = mix(p, c, uMix);
+    }
+    gl_FragColor = vec4(c, 1.0);
   }
 `;
 
