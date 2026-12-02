@@ -65,7 +65,21 @@ export const TARGET_SIZE = 2.426;
  * not a smooth sum). None within BREAK_CLEAR of a break face.
  */
 export const MELT_ROUND = 0.12;
-export const BREAK_PLANES = 2;
+/** A break's rounding: small enough to read as a hard edge at hero size. */
+export const BREAK_ROUND = 0.015;
+/**
+ * The fresh breaks: deep, nearly upright cuts spread around the spin axis,
+ * so as the crystal turns each one sweeps through the outline as a long
+ * straight edge with hard corners (the chunk). [azimuth rad, tilt (normal
+ * y), depth]. They come first in clipPlanes(), hard; the rest melt. Depth
+ * 0.6 is as deep as the shard cutter holds: at 0.55 its caps stop closing.
+ */
+export const BREAKS: [number, number, number][] = [
+  [0.35, 0.12, 0.6],
+  [2.45, -0.08, 0.62],
+  [4.3, 0.22, 0.6],
+];
+export const BREAK_PLANES = BREAKS.length;
 export const BREAK_CLEAR = 0.08;
 export const DIMPLE_COUNT = 26;
 export const DIMPLE_RADIUS: [number, number] = [0.22, 0.48];
@@ -202,7 +216,10 @@ export interface ClipPlane {
 
 export function clipPlanes(): ClipPlane[] {
   const rng = mulberry32(SEED);
-  const out: ClipPlane[] = [];
+  const out: ClipPlane[] = BREAKS.map(([az, ny, d]) => ({
+    n: new THREE.Vector3(Math.cos(az), ny, Math.sin(az)).normalize(),
+    d,
+  }));
   for (let i = 0; i < PLANE_COUNT; i++) {
     const th = Math.acos(2 * rng() - 1);
     const ph = 2 * Math.PI * rng();
@@ -240,10 +257,15 @@ function coarsePoint(v: THREE.Vector3, planes: ClipPlane[]): THREE.Vector3 {
   for (let it = 0; it < 4; it++) {
     planes.forEach((pl, i) => {
       const over = q.dot(pl.n) - pl.d;
-      if (i < BREAK_PLANES || it > 0) {
+      // A break eases over BREAK_ROUND (optically flat, hard cornered): a
+      // hard clamp collapses whole regions onto a deep plane, folding the
+      // mesh so the shard cutter's caps never close; easing is strictly
+      // monotone, so it cannot fold
+      const round = i < BREAK_PLANES ? BREAK_ROUND : MELT_ROUND;
+      if (it > 0) {
         if (over > 0) q.addScaledVector(pl.n, -over);
-      } else if (over > -MELT_ROUND) {
-        const eased = -MELT_ROUND * Math.exp(-(over + MELT_ROUND) / MELT_ROUND);
+      } else if (over > -round) {
+        const eased = -round * Math.exp(-(over + round) / round);
         q.addScaledVector(pl.n, eased - over);
       }
     });

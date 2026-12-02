@@ -19,25 +19,38 @@ import { mulberry32 } from "./crystalGen";
  * glass's backdrop pass sees them and they show refracted, like the cloud.
  */
 export const ICE = {
+  /**
+   * Air gathers where the ice froze last and where it cracked: streams
+   * along the fracture planes and small clusters just under the surface,
+   * near the edges; very few in the open body; a handful of large ones.
+   * Sizes are tiny by default and wildly varied (log-uniform over `size`,
+   * so most are near the small end), object units (largest side ~2.4).
+   */
   bubbles: {
-    clusters: 7,
-    perCluster: [8, 20] as [number, number],
-    /** Cluster spread (object units; the chunk's largest side is ~2.4). */
-    clusterSpread: 0.14,
-    trails: 4,
-    perTrail: [9, 15] as [number, number],
-    trailLength: [0.45, 0.85] as [number, number],
-    scatter: 60,
-    large: 5,
-    /** Radii, object units. */
-    size: [0.016, 0.034] as [number, number],
-    largeSize: [0.055, 0.085] as [number, number],
-    /** Positions sit within this share of the way out to the surface. */
+    /** Streams per fracture plane, bubbles per stream. */
+    streams: [2, 3] as [number, number],
+    perStream: [10, 22] as [number, number],
+    /** A stream's length, as a share of its plane's radius. */
+    streamLength: [0.35, 0.8] as [number, number],
+    /** Off-plane jitter of a stream. */
+    streamJitter: 0.006,
+    /** Clusters just under the surface, and bubbles in each. */
+    edgeClusters: 12,
+    perEdgeCluster: [3, 7] as [number, number],
+    edgeSpread: 0.03,
+    /** How far out toward the surface edge clusters sit (share of reach). */
+    edgeDepth: [0.82, 0.9] as [number, number],
+    /** The open body: a few only. */
+    open: 10,
+    large: 4,
+    /** Log-uniform with a pull to the small end: median ~0.006, a quarter
+     * of the old median, the largest of them ~5x that. */
+    size: [0.0035, 0.018] as [number, number],
+    largeSize: [0.035, 0.06] as [number, number],
+    /** Everything but the edge clusters stays within this share of the reach. */
     fill: 0.8,
-    /** >1 pulls them toward the centre (radius share = rand^bias). */
-    centreBias: 1.15,
     /** Over the glass, so partly see-through: they sit inside it. */
-    opacity: 0.7,
+    opacity: 0.75,
   },
   fractures: {
     count: 4,
@@ -106,48 +119,14 @@ export function buildIceDetail(geo: THREE.BufferGeometry, seed: number): IceDeta
   const rng = mulberry32(seed + 7717);
   const { reachAt } = surfaceTable(geo);
   const B = ICE.bubbles;
-  const inside = (p: THREE.Vector3) => p.lengthSq() < 1e-8 || p.length() < B.fill * reachAt(p);
+  const within = (p: THREE.Vector3, share: number) => p.lengthSq() < 1e-8 || p.length() < share * reachAt(p);
+  /** Log-uniform: most near the small end, a few much larger. */
+  const logSize = (lo: number, hi: number) => lo * Math.pow(hi / lo, Math.pow(rng(), 1.5));
 
-  // ── Bubbles ──
-  const bubbles: THREE.Matrix4[] = [];
-  const q = new THREE.Quaternion();
-  const add = (p: THREE.Vector3, r: number) => {
-    if (inside(p)) bubbles.push(new THREE.Matrix4().compose(p, q, new THREE.Vector3(r, r, r)));
-  };
-  const centreSample = () => {
-    const d = randDir(rng);
-    return d.multiplyScalar(Math.pow(rng(), B.centreBias) * B.fill * reachAt(d));
-  };
-  for (let c = 0; c < B.clusters; c++) {
-    const centre = centreSample();
-    const n = Math.round(lerp(B.perCluster[0], B.perCluster[1], rng()));
-    for (let i = 0; i < n; i++) {
-      const p = centre.clone().add(new THREE.Vector3(gauss(rng), gauss(rng), gauss(rng)).multiplyScalar(B.clusterSpread));
-      add(p, lerp(B.size[0], B.size[1], rng() * rng()));
-    }
-  }
-  for (let t = 0; t < B.trails; t++) {
-    // Trails rise: mostly up, a little lean, smaller toward the top
-    const start = centreSample();
-    start.y -= 0.25;
-    const dir = new THREE.Vector3((rng() - 0.5) * 0.5, 1, (rng() - 0.5) * 0.5).normalize();
-    const len = lerp(B.trailLength[0], B.trailLength[1], rng());
-    const n = Math.round(lerp(B.perTrail[0], B.perTrail[1], rng()));
-    for (let i = 0; i < n; i++) {
-      const k = i / Math.max(1, n - 1);
-      const p = start.clone().addScaledVector(dir, k * len).add(new THREE.Vector3(gauss(rng), gauss(rng), gauss(rng)).multiplyScalar(0.012));
-      add(p, lerp(B.size[1], B.size[0], k) * lerp(0.7, 1.1, rng()));
-    }
-  }
-  for (let i = 0; i < B.scatter; i++) add(centreSample(), lerp(B.size[0], B.size[1], rng() * rng()));
-  for (let i = 0; i < B.large; i++) {
-    const d = randDir(rng);
-    add(d.multiplyScalar(rng() * 0.45 * reachAt(d)), lerp(B.largeSize[0], B.largeSize[1], rng()));
-  }
-
-  // ── Fracture planes ──
+  // ── Fracture planes (first: the bubbles gather along them) ──
   const F = ICE.fractures;
   const fractures: IceDetail["fractures"] = [];
+  const planes: { centre: THREE.Vector3; u: THREE.Vector3; w: THREE.Vector3; n: THREE.Vector3; radius: number }[] = [];
   for (let i = 0; i < F.count; i++) {
     const normal = randDir(rng);
     const centre = randDir(rng).multiplyScalar(rng() * F.offset);
@@ -170,6 +149,49 @@ export function buildIceDetail(geo: THREE.BufferGeometry, seed: number): IceDeta
       matrix: new THREE.Matrix4().compose(centre, rot, new THREE.Vector3(radius * 2, radius * 2, 1)),
       texture: i % 2,
     });
+    planes.push({ centre, u, w, n: normal, radius });
+  }
+
+  // ── Bubbles ──
+  const bubbles: THREE.Matrix4[] = [];
+  const q = new THREE.Quaternion();
+  const add = (p: THREE.Vector3, r: number, share: number = B.fill) => {
+    if (within(p, share)) bubbles.push(new THREE.Matrix4().compose(p, q, new THREE.Vector3(r, r, r)));
+  };
+  const jitter = (s: number) => new THREE.Vector3(gauss(rng), gauss(rng), gauss(rng)).multiplyScalar(s);
+  // Streams along each crack, in its plane
+  for (const pl of planes) {
+    const n = Math.round(lerp(B.streams[0], B.streams[1], rng()));
+    for (let s = 0; s < n; s++) {
+      const a0 = rng() * TAU, r0 = Math.sqrt(rng()) * pl.radius * 0.6;
+      const start = pl.centre.clone().addScaledVector(pl.u, Math.cos(a0) * r0).addScaledVector(pl.w, Math.sin(a0) * r0);
+      const a = rng() * TAU;
+      const dir = pl.u.clone().multiplyScalar(Math.cos(a)).addScaledVector(pl.w, Math.sin(a));
+      const len = lerp(B.streamLength[0], B.streamLength[1], rng()) * pl.radius;
+      const count = Math.round(lerp(B.perStream[0], B.perStream[1], rng()));
+      for (let i = 0; i < count; i++) {
+        const k = i / Math.max(1, count - 1);
+        // Slightly irregular spacing, hugging the plane
+        const p = start.clone().addScaledVector(dir, (k + (rng() - 0.5) * 0.04) * len).add(jitter(B.streamJitter)).addScaledVector(pl.n, gauss(rng) * B.streamJitter * 0.5);
+        add(p, logSize(B.size[0], B.size[1]));
+      }
+    }
+  }
+  // Small clusters just under the surface, near the edges
+  for (let c = 0; c < B.edgeClusters; c++) {
+    const d = randDir(rng);
+    const centre = d.multiplyScalar(lerp(B.edgeDepth[0], B.edgeDepth[1], rng()) * reachAt(d));
+    const count = Math.round(lerp(B.perEdgeCluster[0], B.perEdgeCluster[1], rng()));
+    for (let i = 0; i < count; i++) add(centre.clone().add(jitter(B.edgeSpread)), logSize(B.size[0], B.size[1]), B.edgeDepth[1] + 0.02);
+  }
+  // A few in the open body, and a handful of large ones
+  for (let i = 0; i < B.open; i++) {
+    const d = randDir(rng);
+    add(d.multiplyScalar(rng() * B.fill * reachAt(d)), logSize(B.size[0], B.size[1]));
+  }
+  for (let i = 0; i < B.large; i++) {
+    const d = randDir(rng);
+    add(d.multiplyScalar(lerp(0.2, 0.6, rng()) * reachAt(d)), lerp(B.largeSize[0], B.largeSize[1], rng()));
   }
 
   // ── Beads: at the lowest vertices, spread apart ──

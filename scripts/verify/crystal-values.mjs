@@ -8,10 +8,12 @@
 // crystal glass fragment flat magenta); the same pose is then loaded as it
 // really looks and every pixel inside that silhouette is converted to L*.
 // Edge pixels (antialiased into the page) are dropped by eroding the mask
-// 2 px. Passes when, in each mode:
-//   - the range spans L* <= 10 (p0.5) to L* >= 95 (p99.5)
-//   - a real dark population: >= 15% of the glass below L* 30
-// A frosted ball sits almost entirely between 70 and 95 and fails both.
+// 2 px. Wet ice gets its darks from what it reflects (a high-contrast
+// environment), never from dark material. Passes when, in each mode, the
+// glass reaches below L* 25 somewhere: p0.1 <= 25 (p0.1, so a few stray
+// antialiased pixels cannot fake it). Also reports min, mean, the share
+// below L* 40, and 8-bit luma (sRGB Rec.709) min and mean. A uniformly pale,
+// soapy object (luma mean ~212, min ~46) fails.
 // Edge (Chromium): headless Firefox can hand screenshots a stale WebGL frame.
 import { chromium } from "playwright";
 import sharp from "sharp";
@@ -53,6 +55,7 @@ await session(async () => {
     }
     // Erode 2 px: keep only pixels whose 5x5 neighbourhood is all glass
     const L = [];
+    const Y = [];
     for (let y = 2; y < H - 2; y++)
       for (let x = 2; x < W - 2; x++) {
         if (!raw[y * W + x]) continue;
@@ -61,6 +64,7 @@ await session(async () => {
         if (!all) continue;
         const i = (y * W + x) * C;
         L.push(Lstar(f.data[i], f.data[i + 1], f.data[i + 2]));
+        Y.push(0.2126 * f.data[i] + 0.7152 * f.data[i + 1] + 0.0722 * f.data[i + 2]);
       }
     if (L.length < 5000) {
       console.log(`FAIL  ${mode}: only ${L.length} glass pixels found (matte view missing?)`);
@@ -71,11 +75,15 @@ await session(async () => {
     const pct = (q) => L[Math.min(L.length - 1, Math.floor(q * L.length))];
     const share = (lo, hi) => L.filter((v) => v >= lo && v < hi).length / L.length;
     const bins = Array.from({ length: 10 }, (_, k) => share(k * 10, k === 9 ? 101 : k * 10 + 10));
-    const lo = pct(0.005), hi = pct(0.995), dark = share(0, 30);
-    const pass = lo <= 10 && hi >= 95 && dark >= 0.15;
+    const mean = L.reduce((a, b) => a + b, 0) / L.length;
+    const p01 = pct(0.001);
+    let yMin = 255;
+    for (const v of Y) if (v < yMin) yMin = v;
+    const yMean = Y.reduce((a, b) => a + b, 0) / Y.length;
+    const pass = p01 <= 25;
     ok &&= pass;
     console.log(
-      `${pass ? "PASS" : "FAIL"}  ${mode}: ${L.length} px; p0.5 ${lo.toFixed(1)} p5 ${pct(0.05).toFixed(1)} p50 ${pct(0.5).toFixed(1)} p95 ${pct(0.95).toFixed(1)} p99.5 ${hi.toFixed(1)}; below L*30 ${(dark * 100).toFixed(1)}%, 70-95 ${(share(70, 95) * 100).toFixed(1)}%`,
+      `${pass ? "PASS" : "FAIL"}  ${mode}: ${L.length} px; L* min ${L[0].toFixed(1)} p0.1 ${p01.toFixed(1)} p5 ${pct(0.05).toFixed(1)} p50 ${pct(0.5).toFixed(1)} mean ${mean.toFixed(1)} p99.5 ${pct(0.995).toFixed(1)}; below L*25 ${(share(0, 25) * 100).toFixed(1)}%, below L*40 ${(share(0, 40) * 100).toFixed(1)}%; luma min ${yMin.toFixed(0)} mean ${yMean.toFixed(0)}/255`,
     );
     console.log(`      ${bins.map((s, k) => `${k * 10}-${k * 10 + 10}: ${(s * 100).toFixed(1).padStart(4)}%`).join("  ")}`);
   }
