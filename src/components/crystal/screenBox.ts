@@ -32,7 +32,8 @@ export interface CrystalBox {
   fade: number;
 }
 
-function crystalBox(): CrystalBox | null {
+/** Also read by Works' shards, to break out of the crystal where it is. */
+export function crystalBox(): CrystalBox | null {
   if (!probe || probe.fade < 0.01) return null;
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const mesh of probe.meshes) {

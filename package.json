@@ -15,7 +15,8 @@
     "test:crystal": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/components/crystal/crystalGen.test.ts",
     "test:motion": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/lib/motion.test.ts",
     "test:void": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/components/void/engine.test.ts",
-    "test:palette": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/lib/palette.test.ts"
+    "test:palette": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/lib/palette.test.ts",
+    "test:tone": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/components/works/tone.test.ts"
   },
   "dependencies": {
     "@gsap/react": "^2.1.2",
