@@ -16,25 +16,31 @@ test("the ends are the site's own colours", () => {
   assert.equal(toneAt(2).ink, TONE.inkDark);
 });
 
-test("contrast holds at every tone", () => {
-  // The ink switches where the two inks tie: on a mid-tone background
-  // the best either can do is ~3.7-3.9:1, so body text there is AA large only
-  let worstInk = Infinity;
-  for (let i = 0; i <= 400; i++) {
-    const t = (i / 400) * 2;
-    const c = toneAt(t);
-    worstInk = Math.min(worstInk, c.check.ink);
-    assert.ok(c.check.ink >= 3.6, `ink ${c.check.ink.toFixed(2)} at t=${t}`);
-    assert.ok(c.check.faint >= MIN_CONTRAST.large, `faint ${c.check.faint.toFixed(2)} at t=${t}`);
-    // Muted holds body contrast wherever the ink itself can
-    if (c.check.ink >= MIN_CONTRAST.body + 0.05) {
-      assert.ok(c.check.muted >= MIN_CONTRAST.body, `muted ${c.check.muted.toFixed(2)} at t=${t}`);
-    }
+test("ink and muted ink hold 4.5:1 at every tone, as served (hex)", () => {
+  // 20 000 steps over 0..2: far finer than a frame of scroll
+  let worst = { ink: Infinity, muted: Infinity, faint: Infinity };
+  const N = 20000;
+  for (let i = 0; i <= N; i++) {
+    const t = (i / N) * 2;
+    const c = toneAt(t).check;
+    worst = { ink: Math.min(worst.ink, c.ink), muted: Math.min(worst.muted, c.muted), faint: Math.min(worst.faint, c.faint) };
+    assert.ok(c.ink >= MIN_CONTRAST.body, `ink ${c.ink.toFixed(3)} at t=${t}`);
+    assert.ok(c.muted >= MIN_CONTRAST.body, `muted ${c.muted.toFixed(3)} at t=${t}`);
+    // Faint is the decorative tier (large text), as on the rest of the site
+    assert.ok(c.faint >= MIN_CONTRAST.large, `faint ${c.faint.toFixed(3)} at t=${t}`);
   }
-  // At the stops themselves, everything is AA body
-  for (const t of [0, 1, 2]) {
-    const c = toneAt(t);
-    assert.ok(c.check.muted >= MIN_CONTRAST.body, `muted at stop ${t}`);
+  console.log(`  lowest across the range: ink ${worst.ink.toFixed(2)}:1, muted ${worst.muted.toFixed(2)}:1, faint ${worst.faint.toFixed(2)}:1`);
+});
+
+test("the ink switches once each way, outright", () => {
+  // Dark-ish to light-ish and back: one flip per leg, no flicker between them
+  const lum = (hex: string) => rgbToOklch(hexToRgb(hex)).l;
+  let flips = 0;
+  let prev = lum(toneAt(0).ink) > 0.5;
+  for (let i = 1; i <= 4000; i++) {
+    const light = lum(toneAt((i / 4000) * 2).ink) > 0.5;
+    if (light !== prev) flips++;
+    prev = light;
   }
-  console.log(`  lowest ink contrast across the range: ${worstInk.toFixed(2)}:1`);
+  assert.equal(flips, 2);
 });
