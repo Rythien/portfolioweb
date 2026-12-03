@@ -41,7 +41,7 @@ async function open(browser, { gpu = false } = {}) {
     reducedMotion: REDUCED ? "reduce" : "no-preference",
   });
   // The shard canvases' per-frame CPU and GPU render times (WorksShards Render)
-  if (gpu) await ctx.addInitScript(() => { window.__worksGpu = []; });
+  if (gpu) await ctx.addInitScript(() => { window.__worksGpu = []; window.__worksGlass = {}; });
   const page = await ctx.newPage();
   await page.goto(`${BASE}/?nopreload=1&mode=${DREAM ? "dream" : "wake"}`, { waitUntil: "load" });
   await page.waitForTimeout(2500);
@@ -159,6 +159,7 @@ await session(async () => {
     const arrival = t.dts.slice(1).filter((_, i) => t.qs[i + 1] > -0.1 && t.qs[i + 1] < 0.25);
     const dts = t.dts.slice(1).sort((a, b) => a - b);
     const gpu = await page.evaluate(() => window.__worksGpu ?? []);
+    const glass = await page.evaluate(() => window.__worksGlass ?? {});
     for (const layer of ["back", "front"]) {
       const xs = gpu.filter((g) => g.layer === layer);
       if (!xs.length) continue;
@@ -166,7 +167,8 @@ await session(async () => {
         const v = xs.map((x) => x[k]).filter((x) => !Number.isNaN(x)).sort((a, b) => a - b);
         return v.length ? `p50 ${pct(v, 50).toFixed(2)} / p95 ${pct(v, 95).toFixed(2)} / max ${v.at(-1).toFixed(2)} ms` : "n/a";
       };
-      console.log(`  ${layer} canvas, ${xs.length} frames: GPU ${stat("gpu")}; CPU ${stat("cpu")}`);
+      const g = glass[layer];
+      console.log(`  ${layer} canvas, ${xs.length} frames: GPU ${stat("gpu")}; CPU ${stat("cpu")}${g ? `; most shards at once: ${g.real} glass, ${g.cheap} cheap` : ""}`);
     }
     console.log(`${NAME}${SOFTWARE ? " (software)" : ""}: frames ${dts.length}, rAF p50 ${pct(dts, 50).toFixed(1)} / p95 ${pct(dts, 95).toFixed(1)} / p99 ${pct(dts, 99).toFixed(1)} ms, max ${dts.at(-1).toFixed(1)}, over 20 ms: ${dts.filter((d) => d > 20).length}, over 32 ms: ${dts.filter((d) => d > 32).length}; arrival max ${Math.max(...arrival).toFixed(1)} ms`);
     await ctx.close();

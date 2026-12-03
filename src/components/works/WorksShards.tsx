@@ -2,11 +2,21 @@
 
 import { Suspense, useEffect, useMemo, useRef } from "react";
 import { Canvas, useFrame, useThree, type RootState } from "@react-three/fiber";
+import { MeshTransmissionMaterial, useFBO } from "@react-three/drei";
 import * as THREE from "three";
 import { gsap } from "gsap";
 import { useCrystalData } from "@/components/crystal/GlassCrystal";
 import StudioEnvironment from "@/components/crystal/StudioEnvironment";
-import { CRYSTAL_MATERIAL, applyCrystalShader, crystalCheapProps } from "@/components/crystal/crystalMaterial";
+import {
+  CRYSTAL_MATERIAL,
+  UNUSED_FBO,
+  applyCrystalShader,
+  crystalCheapProps,
+  crystalGlassProps,
+  thicknessFor,
+} from "@/components/crystal/crystalMaterial";
+import { TARGET_SIZE } from "@/components/crystal/crystalGen";
+import { useGfxProfile } from "@/components/scene/warm";
 import { crystalBox } from "@/components/crystal/screenBox";
 import { ease } from "@/lib/motion";
 import { worksState } from "./worksState";
@@ -23,9 +33,13 @@ import { worksState } from "./worksState";
  * exactly where it was cut from, so they close into the crystal; the
  * BACK canvas then crossfades them to the one intact mesh.
  *
- * Glass: the non-transmissive crystal stand-in (crystalCheapProps), lit
- * by the same studio. Refraction would need a backdrop pass per canvas,
- * and these shards are small and moving.
+ * Glass: the hero's own (crystalGlassProps, drei's transmission material
+ * with the crystal shader), lit by the same studio. What it refracts is
+ * the page behind it: the tone's backdrop (worksState.bgTop / bgBottom,
+ * the gradient the fixed backdrop shows), drawn into one small backdrop
+ * per canvas each frame. Shards under SHARD_CHEAP_PX across on screen
+ * wear the non-transmissive stand-in (crystalCheapProps) instead, as the
+ * hero's do; the re-formed crystal always wears the full glass.
  */
 
 const FOV = 35;
@@ -40,19 +54,80 @@ const FINAL_R_W = 0.42;
 /** Its slow turn once together (rad/s), and its resting tilt. */
 const FINAL_SPIN = 0.12;
 const FINAL_TILT = 0.1;
-/** The intact crystal's glass: a little denser than a shard's, so it holds on navy. */
-const WHOLE_ALPHA = 0.6;
+/** Shards smaller than this across (px) wear the cheap glass; two thresholds so none flickers. */
+const SHARD_CHEAP_PX = { off: 72, on: 80 };
+/**
+ * FRONT shards pass over titles, copy and screenshots, which no GL
+ * backdrop holds (drei's glass is opaque to what is behind it: it shows
+ * only its backdrop). At full opacity a front shard erased what it
+ * crossed; at this the content reads through the glass.
+ */
+const FRONT_ALPHA = 0.6;
+/** The backdrop the glass refracts: the tone's smooth gradient, so it can be small. */
+const BACKDROP = CRYSTAL_MATERIAL.resolution.shard;
+/**
+ * The hero's backlight (GlassCrystal BACKLIGHT), for the re-formed crystal:
+ * a glow up and right behind it, drawn only into the backdrop, so it shows
+ * only through the ice. Offset and radius in shares of the crystal's
+ * radius on screen; colour the hero's at 80% (linear; the refraction blur
+ * spreads it wider than the hero's sprite, and at 0.45 x 100% it filled
+ * the ice like milk). On flat navy the glass otherwise has nothing bright
+ * to bend.
+ */
+const BACKLIGHT = {
+  offset: [0.22, 0.2] as const,
+  radius: 0.25,
+  wake: [1.36, 1.33, 1.26] as const,
+  dream: [0.66, 0.54, 0.96] as const,
+};
 /** The hero crystal's screen box is re-read every this many frames while they break out. */
 const BOX_EVERY = 12;
 /** Where the parked crystal is, should it not report (share of the viewport). */
 const BOX_FALLBACK = { x: 0.8, y: 0.6, r: 0.12 };
 
-/** The crystal stand-in glass, with the crystal's own rim and frost shading. */
-function glassFor(variant: "wake" | "dream") {
-  const m = new THREE.MeshPhysicalMaterial(crystalCheapProps(variant));
-  applyCrystalShader(m);
-  return m;
+/**
+ * The page behind the glass: a full-screen quad of the tone's gradient
+ * (top to bottom, mixed in sRGB as the CSS gradient is), written linear.
+ */
+function makeBackdrop() {
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uTop: { value: new THREE.Vector3() },
+      uBottom: { value: new THREE.Vector3() },
+      uGlowAt: { value: new THREE.Vector2() },
+      uGlowR: { value: 0.1 },
+      uGlowAspect: { value: 1 },
+      uGlow: { value: new THREE.Vector3() },
+    },
+    vertexShader: `varying vec2 vUv;
+void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+    fragmentShader: `uniform vec3 uTop;
+uniform vec3 uBottom;
+uniform vec2 uGlowAt;
+uniform float uGlowR;
+uniform float uGlowAspect;
+uniform vec3 uGlow;
+varying vec2 vUv;
+vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+void main() {
+  vec2 d = (vUv - uGlowAt) * vec2(uGlowAspect, 1.0) / uGlowR;
+  gl_FragColor = vec4(toLinear(mix(uBottom, uTop, vUv.y)) + uGlow * exp(-dot(d, d)), 1.0);
+}`,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const scene = new THREE.Scene();
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+  quad.frustumCulled = false;
+  scene.add(quad);
+  return { scene, camera: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), material, quad, top: "", bottom: "" };
 }
+type Backdrop = ReturnType<typeof makeBackdrop>;
+
+const setHex = (v: THREE.Vector3, hex: string) => {
+  const n = parseInt(hex.slice(1), 16);
+  v.set(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
+};
 
 export type ShardLayer = "back" | "front";
 
@@ -115,22 +190,42 @@ const _t = new THREE.Vector3();
 function Field({ layer, variant, still }: { layer: ShardLayer; variant: "wake" | "dream"; still: boolean }) {
   const { intact, shards } = useCrystalData();
   const paths = useMemo(() => pathsFor(shards.length, layer), [shards.length, layer]);
-  const material = useMemo(() => glassFor(variant), [variant]);
-  // The intact mesh fades on its own
-  const wholeMaterial = useMemo(() => glassFor(variant), [variant]);
+  const gfx = useGfxProfile();
+  const shardGlass = useMemo(() => crystalGlassProps(variant, "shard", gfx), [variant, gfx]);
+  const wholeGlass = useMemo(() => crystalGlassProps(variant, "intact", gfx), [variant, gfx]);
+  const cheapGlass = useMemo(() => crystalCheapProps(variant), [variant]);
+  const fbo = useFBO(BACKDROP, BACKDROP, { depthBuffer: false });
   const intactRadius = useMemo(() => {
     intact.computeBoundingSphere();
     return intact.boundingSphere?.radius ?? 1.2;
   }, [intact]);
+  /** Each shard's own radius, for its size on screen. */
+  const shardRadii = useMemo(
+    () => shards.map((s) => {
+      s.geometry.computeBoundingSphere();
+      return s.geometry.boundingSphere?.radius ?? 0.3;
+    }),
+    [shards],
+  );
   const group = useRef<THREE.Group>(null);
   const whole = useRef<THREE.Mesh>(null);
+  /** Per path: its transmission glass, and whether it wears the cheap one now. */
+  const realGlass = useRef<(THREE.Material | null)[]>([]);
+  const cheap = useRef<THREE.MeshPhysicalMaterial | null>(null);
+  const wearsCheap = useRef<boolean[]>([]);
+  const backdrop = useRef<Backdrop | null>(null);
   const size = useThree((s) => s.size);
   /** The hero crystal on screen (centre and radius, px), while they break out of it. */
   const origin = useRef({ x: 0, y: 0, r: 0, frame: -1 });
-  useEffect(() => () => {
-    material.dispose();
-    wholeMaterial.dispose();
-  }, [material, wholeMaterial]);
+  useEffect(() => {
+    const b = makeBackdrop();
+    backdrop.current = b;
+    return () => {
+      backdrop.current = null;
+      b.material.dispose();
+      b.quad.geometry.dispose();
+    };
+  }, []);
 
   useFrame((state) => {
     const g = group.current;
@@ -147,7 +242,6 @@ function Field({ layer, variant, still }: { layer: ShardLayer; variant: "wake" |
     const S = Math.min((FINAL_R * 2 * half0) / intactRadius, (FINAL_R_W * 2 * half0 * aspect) / intactRadius);
     const cy = (-w.lift / size.height) * 2 * half0;
     _qf.setFromEuler(_e.set(FINAL_TILT, 0.3 + time * FINAL_SPIN, 0));
-    const glass = CRYSTAL_MATERIAL.cheap[variant].opacity;
     // Shards give way to the one intact mesh over the last of the converge
     const join = THREE.MathUtils.smoothstep(c, 0.9, 1);
     // Breaking out: 0 = still the hero crystal, 1 = drifting
@@ -170,7 +264,12 @@ function Field({ layer, variant, still }: { layer: ShardLayer; variant: "wake" |
     const SB = ((o.r / size.height) * 2 * half0) / intactRadius;
     const ox = (o.x / size.width * 2 - 1) * half0 * aspect;
     const oy = -(o.y / size.height * 2 - 1) * half0;
-    const shardAlpha = glass * THREE.MathUtils.smoothstep(out, 0, 0.35) * (layer === "back" ? 1 - join : 1 - THREE.MathUtils.smoothstep(c, 0.82, 0.95));
+    const shardAlpha = THREE.MathUtils.smoothstep(out, 0, 0.35) * (layer === "back" ? 1 - join : 1 - THREE.MathUtils.smoothstep(c, 0.82, 0.95));
+    const pxPerUnit = size.height / (2 * TAN);
+    const cheapMat = cheap.current;
+    if (cheapMat) cheapMat.opacity = CRYSTAL_MATERIAL.cheap[variant].opacity * shardAlpha;
+    let refracting = false;
+    const counted = [0, 0];
 
     paths.forEach((p, n) => {
       const mesh = g.children[n] as THREE.Mesh;
@@ -199,26 +298,99 @@ function Field({ layer, variant, still }: { layer: ShardLayer; variant: "wake" |
       mesh.quaternion.slerpQuaternions(_q, _qf, k);
       mesh.scale.setScalar(THREE.MathUtils.lerp(THREE.MathUtils.lerp(SB, p.size, out), S, k));
       mesh.visible = shardAlpha > 0.002;
-      (mesh.material as THREE.MeshPhysicalMaterial).opacity = shardAlpha;
+      // Its size on screen picks its glass (hysteresis: no flicker at the line)
+      const px = (2 * shardRadii[p.index] * mesh.scale.x * pxPerUnit) / Math.max(0.1, CAM_Z - mesh.position.z);
+      const wasCheap = wearsCheap.current[n] ?? false;
+      const isCheap = !!cheapMat && (wasCheap ? px < SHARD_CHEAP_PX.on : px < SHARD_CHEAP_PX.off);
+      wearsCheap.current[n] = isCheap;
+      const real = realGlass.current[n];
+      const want = isCheap ? cheapMat : real;
+      if (want && mesh.material !== want) mesh.material = want;
+      if (!isCheap && real) {
+        real.opacity = layer === "front" ? shardAlpha * FRONT_ALPHA : shardAlpha;
+        if (mesh.visible) refracting = true;
+      }
+      if (mesh.visible) counted[isCheap ? 1 : 0]++;
     });
+    // Test hook (works-choreo --frames): most shards on each glass at once, per layer
+    const tally = (window as unknown as { __worksGlass?: Record<string, { real: number; cheap: number }> }).__worksGlass;
+    if (tally) {
+      const t = (tally[layer] ??= { real: 0, cheap: 0 });
+      t.real = Math.max(t.real, counted[0]);
+      t.cheap = Math.max(t.cheap, counted[1]);
+    }
     const m = whole.current;
     if (m) {
       m.visible = join > 0.002;
       m.position.set(0, cy, 0);
       m.quaternion.copy(_qf);
       m.scale.setScalar(S);
-      (m.material as THREE.MeshPhysicalMaterial).opacity = WHOLE_ALPHA * join;
+      (m.material as THREE.Material).opacity = join;
+      if (m.visible) refracting = true;
+    }
+
+    // The page behind the glass, for the refraction (only while some glass is up)
+    const b = backdrop.current;
+    if (b && refracting) {
+      if (b.top !== w.bgTop || b.bottom !== w.bgBottom) {
+        b.top = w.bgTop;
+        b.bottom = w.bgBottom;
+        setHex(b.material.uniforms.uTop.value, w.bgTop);
+        setHex(b.material.uniforms.uBottom.value, w.bgBottom);
+      }
+      // The backlight, as the crystal forms: centre and radius in viewport shares
+      const u = b.material.uniforms;
+      const R = (S * intactRadius * pxPerUnit) / CAM_Z / size.height;
+      u.uGlowAt.value.set(0.5 + (BACKLIGHT.offset[0] * R) / aspect, 0.5 - w.lift / size.height + BACKLIGHT.offset[1] * R);
+      u.uGlowR.value = BACKLIGHT.radius * R;
+      u.uGlowAspect.value = aspect;
+      const glow = BACKLIGHT[variant];
+      u.uGlow.value.set(glow[0] * k, glow[1] * k, glow[2] * k);
+      state.gl.setRenderTarget(fbo);
+      state.gl.render(b.scene, b.camera);
+      state.gl.setRenderTarget(null);
     }
   });
 
   return (
     <>
       <group ref={group}>
-        {paths.map((p) => (
-          <mesh key={p.index} geometry={shards[p.index].geometry} material={material} frustumCulled={false} />
+        {paths.map((p, n) => (
+          <mesh key={p.index} geometry={shards[p.index].geometry} frustumCulled={false}>
+            <MeshTransmissionMaterial
+              {...shardGlass}
+              ref={(m: unknown) => {
+                applyCrystalShader(m as THREE.Material | null);
+                realGlass.current[n] = m as THREE.Material | null;
+              }}
+              buffer={fbo.texture}
+              thickness={thicknessFor(shards[p.index].size, true)}
+              resolution={UNUSED_FBO}
+            />
+          </mesh>
         ))}
       </group>
-      {layer === "back" && <mesh ref={whole} geometry={intact} material={wholeMaterial} visible={false} />}
+      {/* Holder for the small shards' stand-in glass (worn under SHARD_CHEAP_PX) */}
+      <mesh visible={false}>
+        <meshPhysicalMaterial
+          ref={(m: THREE.MeshPhysicalMaterial | null) => {
+            applyCrystalShader(m);
+            cheap.current = m;
+          }}
+          {...cheapGlass}
+        />
+      </mesh>
+      {layer === "back" && (
+        <mesh ref={whole} geometry={intact} visible={false}>
+          <MeshTransmissionMaterial
+            {...wholeGlass}
+            ref={(m: unknown) => applyCrystalShader(m as THREE.Material | null)}
+            buffer={fbo.texture}
+            thickness={thicknessFor(TARGET_SIZE)}
+            resolution={UNUSED_FBO}
+          />
+        </mesh>
+      )}
     </>
   );
 }
@@ -230,18 +402,22 @@ type TimerExt = { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number };
 /**
  * Renders the layer (R3F's own render, taken over at priority 1 so it can
  * be timed): with window.__worksGpu set, each frame's CPU time and, where
- * EXT_disjoint_timer_query_webgl2 is there, its GPU time are pushed to it.
+ * EXT_disjoint_timer_query_webgl2 is there, its GPU time are pushed to it,
+ * from before the first frame callback (the backdrop pass) to the end.
  */
 function Render({ layer }: { layer: ShardLayer }) {
   const pending = useRef<{ q: WebGLQuery; cpu: number }[]>([]);
+  /** This frame's query and start, opened before every other frame callback (the backdrop pass included). */
+  const open = useRef<{ q: WebGLQuery | null; t0: number } | null>(null);
+  const timer = (gl: THREE.WebGLRenderer) => {
+    const ctx = gl.getContext() as WebGL2RenderingContext;
+    return { ctx, ext: ctx.getExtension("EXT_disjoint_timer_query_webgl2") as TimerExt | null };
+  };
   useFrame((state) => {
     const out = (window as unknown as { __worksGpu?: GpuSample[] }).__worksGpu;
-    if (!out) {
-      state.gl.render(state.scene, state.camera);
-      return;
-    }
-    const ctx = state.gl.getContext() as WebGL2RenderingContext;
-    const ext = ctx.getExtension("EXT_disjoint_timer_query_webgl2") as TimerExt | null;
+    open.current = null;
+    if (!out) return;
+    const { ctx, ext } = timer(state.gl);
     // Results of earlier frames, as they come in (never waits)
     while (ext && pending.current.length) {
       const { q, cpu } = pending.current[0];
@@ -252,12 +428,18 @@ function Render({ layer }: { layer: ShardLayer }) {
     }
     const q = ext ? ctx.createQuery() : null;
     if (q && ext) ctx.beginQuery(ext.TIME_ELAPSED_EXT, q);
-    const t0 = performance.now();
+    open.current = { q, t0: performance.now() };
+  }, -1);
+  useFrame((state) => {
     state.gl.render(state.scene, state.camera);
-    const cpu = performance.now() - t0;
-    if (q && ext) {
+    const o = open.current;
+    const out = (window as unknown as { __worksGpu?: GpuSample[] }).__worksGpu;
+    if (!o || !out) return;
+    const cpu = performance.now() - o.t0;
+    const { ctx, ext } = timer(state.gl);
+    if (o.q && ext) {
       ctx.endQuery(ext.TIME_ELAPSED_EXT);
-      pending.current.push({ q, cpu });
+      pending.current.push({ q: o.q, cpu });
     } else {
       out.push({ layer, cpu, gpu: NaN });
     }
@@ -302,8 +484,10 @@ export default function WorksShards({
 
   return (
     <div ref={host} aria-hidden="true" className={`fixed inset-0 pointer-events-none ${className}`} style={{ visibility: "hidden" }}>
+      {/* flat: the hero's glass is not tone-mapped either (it draws into the compositor's target) */}
       <Canvas
         dpr={[1, 1.5]}
+        flat
         frameloop="never"
         camera={{ fov: FOV, position: [0, 0, CAM_Z], near: 0.1, far: 40 }}
         gl={{ alpha: true, antialias: true, powerPreference: "high-performance" }}
