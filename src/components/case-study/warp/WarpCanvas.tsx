@@ -35,6 +35,62 @@ const CULL = WARP.bowCap + WARP.spread * 2;
 
 /** Smoothed scroll velocity, px/s, shared by every plane this frame. */
 const speed = { v: 0 };
+/**
+ * The canvas's own top-left in the viewport, read once a frame. Planes are
+ * placed against it, not against the viewport's origin: should an ancestor
+ * ever turn the canvas's position: fixed into something else (a transform,
+ * a filter), the planes still land on their boxes.
+ */
+const origin = { x: 0, y: 0 };
+
+/**
+ * A video plane crossfades from its poster only once its texture holds a
+ * picture: a decoded frame can still upload as black (some drivers'
+ * hardware-decoded video), and a playing black plane was what showed.
+ * Checked by drawing the texture into an 8x8 target and reading it back,
+ * every PROBE_EVERY frames; a video still black PROBE_GIVE_UP s after its
+ * first frame is handed back to the DOM player, which draws it fine.
+ * ?warpblack=1 reads every video as black (to see that hand-back).
+ */
+const PROBE_EVERY = 6;
+const PROBE_GIVE_UP = 4;
+/** Black: under this share of the poster's mean luma (and under the floor). */
+const BLACK = { share: 0.2, floor: 0.02 };
+const FORCE_BLACK = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("warpblack") === "1";
+const probe = (() => {
+  let made: { target: THREE.WebGLRenderTarget; scene: THREE.Scene; camera: THREE.OrthographicCamera; material: THREE.ShaderMaterial; pixels: Uint8Array } | null = null;
+  return (gl: THREE.WebGLRenderer, texture: THREE.Texture): number => {
+    if (!made) {
+      const material = new THREE.ShaderMaterial({
+        uniforms: { uTex: { value: null } },
+        vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
+        fragmentShader: "uniform sampler2D uTex; varying vec2 vUv; void main() { gl_FragColor = vec4(texture2D(uTex, vUv).rgb, 1.0); }",
+        depthTest: false,
+        depthWrite: false,
+      });
+      const scene = new THREE.Scene();
+      const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+      quad.frustumCulled = false;
+      scene.add(quad);
+      made = {
+        target: new THREE.WebGLRenderTarget(8, 8, { depthBuffer: false }),
+        scene,
+        camera: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1),
+        material,
+        pixels: new Uint8Array(8 * 8 * 4),
+      };
+    }
+    made.material.uniforms.uTex.value = texture;
+    const was = gl.getRenderTarget();
+    gl.setRenderTarget(made.target);
+    gl.render(made.scene, made.camera);
+    gl.readRenderTargetPixels(made.target, 0, 0, 8, 8, made.pixels);
+    gl.setRenderTarget(was);
+    let sum = 0;
+    for (let i = 0; i < made.pixels.length; i += 4) sum += 0.2126 * made.pixels[i] + 0.7152 * made.pixels[i + 1] + 0.0722 * made.pixels[i + 2];
+    return sum / 64 / 255;
+  };
+})();
 
 const GEOMETRY = new THREE.PlaneGeometry(1, 1, WARP.segments, WARP.segments);
 
@@ -42,8 +98,11 @@ function Rig() {
   const height = useThree((s) => s.size.height);
   // One unit per CSS px at z = 0
   const distance = height / 2 / Math.tan(THREE.MathUtils.degToRad(WARP.fov / 2));
-  useFrame((_, dt) => {
+  useFrame(({ gl }, dt) => {
     speed.v = THREE.MathUtils.damp(speed.v, getVelocity(), SETTLE, dt);
+    const c = gl.domElement.getBoundingClientRect();
+    origin.x = c.left;
+    origin.y = c.top;
   }, -1);
   return (
     <PerspectiveCamera
@@ -147,6 +206,15 @@ function WarpPlane({ item, index }: { item: WarpItem; index: number }) {
     framed: false,
     /** ... and the crossfade from its poster has started. */
     mixing: false,
+    /** The video texture was read back and holds a picture. */
+    verified: false,
+    /** Given up on GL for this video: the DOM player draws it. */
+    dom: false,
+    /** When the first frame was presented (s), and frames since, for the probe. */
+    framedAt: 0,
+    probes: 0,
+    /** The poster's mean luma (0-1), the reference for "black". */
+    posterLuma: -1,
     /** Decoded size of the still (or the video's poster), once its bitmap is on the texture. */
     bitmap: null as { w: number; h: number } | null,
     /** A freshly decoded bitmap, put on the texture by the next frame. */
@@ -208,10 +276,14 @@ function WarpPlane({ item, index }: { item: WarpItem; index: number }) {
     };
   }, [item, gl]);
 
-  useFrame(({ size }) => {
+  useFrame(({ size, gl: renderer, clock }) => {
     const g = group.current;
     if (!g || !getWarpActive()) return;
     const s = state.current;
+    if (s.dom) {
+      g.visible = false;
+      return;
+    }
     // Through the scene graph, not the memo: the frame loop owns these
     const u = ((g.children[1] as THREE.Mesh).material as THREE.ShaderMaterial).uniforms;
     const sh = ((g.children[0] as THREE.Mesh).material as THREE.ShaderMaterial).uniforms;
@@ -249,10 +321,30 @@ function WarpPlane({ item, index }: { item: WarpItem; index: number }) {
       s.bitmap = { w: s.pending.width, h: s.pending.height };
       s.pending = null;
     }
+    const isVideo = media instanceof HTMLVideoElement;
+    // A video's frames: read back before they are shown (see PROBE_EVERY)
+    if (isVideo && s.framed && !s.verified) {
+      if (!s.framedAt) s.framedAt = clock.elapsedTime;
+      if (s.bitmap && s.posterLuma < 0) s.posterLuma = probe(renderer, u.uPoster.value as THREE.Texture);
+      if (s.probes++ % PROBE_EVERY === 0) {
+        const luma = FORCE_BLACK ? 0 : probe(renderer, u.uTex.value as THREE.Texture);
+        const floor = Math.max(BLACK.floor, BLACK.share * Math.max(0, s.posterLuma));
+        if (luma > floor) s.verified = true;
+        else if (clock.elapsedTime - s.framedAt > PROBE_GIVE_UP) {
+          // Never had a picture on GL: the DOM player shows it instead
+          s.dom = true;
+          handOver(item, false);
+          g.visible = false;
+        }
+        // Test hook (scripts/verify/case-study-layout.mjs): the walkthrough's state
+        (window as unknown as { __warpVideo?: object }).__warpVideo = { luma, floor, verified: s.verified, dom: s.dom };
+        if (s.dom) return;
+      }
+    }
     // Ready once there is a picture: the still, or the video's poster (or,
-    // should the poster fail, the video's own first frame). Never black
-    if (!s.ready) s.ready = s.bitmap !== null || s.framed;
-    if (s.framed && !s.mixing) {
+    // should the poster fail, the video's own frames once read back). Never black
+    if (!s.ready) s.ready = s.bitmap !== null || s.verified;
+    if (s.framed && !s.mixing && (s.verified || !isVideo)) {
       s.mixing = true;
       // From the poster, if it is showing, over a state change's ease
       if (s.bitmap) gsap.to(u.uMix, { value: 1, duration: DURATION.standard, ease: EASE.state });
@@ -277,7 +369,8 @@ function WarpPlane({ item, index }: { item: WarpItem; index: number }) {
 
     const w = r.width;
     const h = r.height;
-    g.position.set(r.left + w / 2 - vw / 2, vh / 2 - (r.top + h / 2), 0);
+    // Against the canvas's own origin (see origin)
+    g.position.set(r.left - origin.x + w / 2 - vw / 2, vh / 2 - (r.top - origin.y + h / 2), 0);
 
     u.uSize.value.set(w, h);
     u.uBend.value = WARP.bend * w;
