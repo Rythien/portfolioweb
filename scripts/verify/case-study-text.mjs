@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Case-study text is never covered or cut, and every control answers a
-// click (src/app/project/[slug]/page.tsx).
+// click, on the case studies (src/app/project/[slug]/page.tsx) and on the
+// home page (where a fixed canvas once took every click on Works).
 // For every case study at 1440x900, 1024x768 and 390x844, scrolling the
 // whole page half a viewport at a time (sticky media move), at each step:
 //
@@ -24,10 +25,14 @@
 //            mode pill, a plane's Pause button) floating over it, as
 //            fixed chrome does over anything scrolled beneath it
 //
+// The home page (/), at the same three widths, at HOME_STOPS scroll
+// positions from top to bottom: blocked only (the overlap and clipping
+// rules are the case-study layout's; the home page clips by design).
+//
 // Exits 1 on any failure; `npm run build` ends with it. --serve builds nothing but starts `next start`
 // on PORT itself (the build script uses it) and stops it after.
 //
-//   node scripts/verify/case-study-text.mjs [base=http://localhost:3100] [--serve] [--slug=x]
+//   node scripts/verify/case-study-text.mjs [base=http://localhost:3100] [--serve] [--slug=x | --home]
 //
 // No browser (a CI image without Edge or Chromium): it fails and says how
 // to skip on purpose: CASE_STUDY_CHECK=skip.
@@ -40,10 +45,14 @@ const SERVE = args.includes("--serve");
 const PORT = 3197;
 const BASE = SERVE ? `http://localhost:${PORT}` : (args.find((a) => a.startsWith("http")) ?? "http://localhost:3100");
 const ONLY = args.find((a) => a.startsWith("--slug="))?.slice(7);
+/** --home: the home page only. */
+const HOME_ONLY = args.includes("--home");
 const SLUGS = ONLY ? [ONLY] : ["nova-delivers", "alveronium", "care-ops", "care-ops-site"];
 const SIZES = [[1440, 900], [1024, 768], [390, 844]];
 /** The planes reach this far past their box at rest (bend, shadow edge). */
 const MEDIA_BLEED = 8;
+/** Scroll positions on the home page, evenly from the top to the bottom. */
+const HOME_STOPS = 10;
 /** ... and in motion (warpShader WARP.bowMax / bowCap, VELOCITY.warpScaleMax). */
 const BOW = { share: 0.08, cap: 64, scale: 1.02 };
 
@@ -70,7 +79,7 @@ async function startServer() {
 }
 
 /** In the page: everything wrong at the current scroll position. */
-function inspect({ bleed, bow }) {
+function inspect({ bleed, bow, only }) {
   const out = [];
   out.checked = new Set();
   const main = document.querySelector("main");
@@ -85,10 +94,11 @@ function inspect({ bleed, bow }) {
     return cs.visibility !== "hidden" && cs.display !== "none" && Number(cs.opacity) > 0;
   };
 
+  const all = only !== "blocked";
   // Overlap: media vs text blocks, both on screen
   // (before data-media existed: the WarpMedia box by its classes)
-  const marked = main.querySelectorAll("[data-media]");
-  const media = [...(marked.length ? marked : main.querySelectorAll("figure div.relative.w-full.overflow-hidden"))]
+  const marked = all ? main.querySelectorAll("[data-media]") : [];
+  const media = [...(marked.length || !all ? marked : main.querySelectorAll("figure div.relative.w-full.overflow-hidden"))]
     .map((el) => ({ el, r: el.getBoundingClientRect() }))
     .filter(({ r }) => vis(r) && r.bottom > 0 && r.top < innerHeight);
   const texts = [...main.querySelectorAll("p, li, figcaption, dt, dd, h2, h3, blockquote, pre")]
@@ -129,14 +139,14 @@ function inspect({ bleed, bow }) {
     for (let a = el; a; a = a.parentElement) if (getComputedStyle(a).position === "fixed") return a;
     return null;
   };
-  // (the header's own links and buttons too: nothing may sit over the nav)
-  const controls = document.querySelectorAll(
-    "header a[href], header button, main a[href], main button, main input, main select, main textarea, main video[controls], main summary",
-  );
+  // Every control in the document (header, main, footer, fixed chrome)
+  const controls = document.querySelectorAll("a[href], button, input, select, textarea, summary, video[controls]");
   for (const el of controls) {
-    if (!shown(el)) continue;
+    // inert (a suspended page under the game) is not meant to be clicked
+    if (!shown(el) || el.closest("[inert]")) continue;
     const r = el.getBoundingClientRect();
-    if (!vis(r)) continue;
+    // Visually hidden until focused (the skip link: .sr-only, 1 px): not a click target
+    if (!vis(r) || r.width <= 1 || r.height <= 1 || el.matches(".sr-only")) continue;
     const x = r.left + r.width / 2;
     const y = r.top + r.height / 2;
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
@@ -159,7 +169,7 @@ function inspect({ bleed, bow }) {
     clippers.set(el, c);
     return c;
   };
-  const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT, {
+  const walker = document.createTreeWalker(all ? main : document.createElement("div"), NodeFilter.SHOW_TEXT, {
     acceptNode: (n) => (n.textContent.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
   });
   const range = document.createRange();
@@ -200,24 +210,33 @@ await session(async () => {
     }
   }
   let failed = 0;
-  for (const slug of SLUGS) {
+  const pages = [
+    ...(HOME_ONLY ? [] : SLUGS.map((slug) => ({ tag: slug, path: `/project/${slug}?nopreload=1`, home: false }))),
+    ...(ONLY ? [] : [{ tag: "home", path: "/?nopreload=1&mode=wake", home: true }]),
+  ];
+  for (const { tag: pageTag, path, home } of pages) {
     for (const [W, H] of SIZES) {
       const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
       const page = await ctx.newPage();
-      await page.goto(`${BASE}/project/${slug}?nopreload=1`, { waitUntil: "load" });
+      await page.goto(`${BASE}${path}`, { waitUntil: "load" });
       await page.evaluate(() => document.fonts.ready);
-      await page.waitForTimeout(1200);
+      await page.waitForTimeout(home ? 3000 : 1200);
       const height = await page.evaluate(() => document.documentElement.scrollHeight);
       const seen = new Map();
       const tried = new Set();
-      for (let y = 0; y <= height; y += H / 2) {
+      // Case studies: every half viewport. Home: HOME_STOPS positions, top to bottom
+      const stops = home
+        ? Array.from({ length: HOME_STOPS }, (_, i) => ((height - H) * i) / (HOME_STOPS - 1))
+        : Array.from({ length: Math.floor(height / (H / 2)) + 1 }, (_, i) => (i * H) / 2);
+      for (const y of stops) {
         await page.evaluate((y) => (window.__lenis ? window.__lenis.scrollTo(y, { immediate: true }) : window.scrollTo(0, y)), y);
-        await page.waitForTimeout(60);
-        const res = await page.evaluate(inspect, { bleed: MEDIA_BLEED, bow: BOW });
+        // (the home page's pins and scrubbed reveals settle on the next frames)
+        await page.waitForTimeout(home ? 500 : 60);
+        const res = await page.evaluate(inspect, { bleed: MEDIA_BLEED, bow: BOW, only: home ? "blocked" : "" });
         res.keys.forEach((k) => tried.add(k));
         for (const f of res.found) if (!seen.has(f)) seen.set(f, Math.round(y));
       }
-      const tag = `${slug} @ ${W}x${H}`;
+      const tag = `${pageTag} @ ${W}x${H}`;
       if (seen.size) {
         failed += seen.size;
         console.log(`FAIL ${tag}: ${seen.size}`);
@@ -229,6 +248,6 @@ await session(async () => {
     }
   }
   server?.kill();
-  console.log(failed ? `case-study-text: ${failed} failure(s)` : "case-study-text: no media over text, no text clipped, every control answers");
+  console.log(failed ? `case-study-text: ${failed} failure(s)` : "case-study-text: no media over text, no text clipped, every control answers (case studies and home)");
   return failed ? 1 : 0;
 });
