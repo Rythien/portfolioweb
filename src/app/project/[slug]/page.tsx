@@ -457,10 +457,13 @@ export default async function ProjectDetailPage({
               </h1>
             </div>
 
-            <div className={`relative pb-[10svh] ${PAD} ${ROW} lg:gap-y-0`}>
+            {/* It scrolls over the held title: the row itself takes no
+                pointer (its empty columns never catch a click or a text
+                selection meant for what is under it); its figures do */}
+            <div className={`relative pb-[10svh] ${PAD} ${ROW} lg:gap-y-0 pointer-events-none`}>
               {/* The walkthrough: a recording of the project running locally.
                   It is private and not hosted, so there is no live link */}
-              <figure className={`flex flex-col gap-3 ${OPENING[0].box}`}>
+              <figure className={`pointer-events-auto flex flex-col gap-3 ${OPENING[0].box}`}>
                 <WarpMedia
                   video={{ src: project.video.walkthrough, label: project.video.walkthroughLabel }}
                   sizes={OPENING[0].sizes}
@@ -477,7 +480,7 @@ export default async function ProjectDetailPage({
                 </figcaption>
               </figure>
               {opening.map((image, i) => (
-                <figure key={image.src} className={`flex flex-col gap-3 ${OPENING[i + 1].box}`}>
+                <figure key={image.src} className={`pointer-events-auto flex flex-col gap-3 ${OPENING[i + 1].box}`}>
                   <WarpMedia image={image} sizes={OPENING[i + 1].sizes} order={openOrder++} />
                   <Caption n={openFig++} over>
                     {image.caption}

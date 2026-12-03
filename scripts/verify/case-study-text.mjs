@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Case-study text is never covered or cut (src/app/project/[slug]/page.tsx).
+// Case-study text is never covered or cut, and every control answers a
+// click (src/app/project/[slug]/page.tsx).
 // For every case study at 1440x900, 1024x768 and 390x844, scrolling the
 // whole page half a viewport at a time (sticky media move), at each step:
 //
@@ -16,6 +17,12 @@
 //            inside each ancestor that clips (overflow hidden / clip /
 //            auto / scroll, or clip-path). Skipped: aria-hidden subtrees
 //            (Swap's second copy is clipped by design) and .sr-only
+//   blocked  every link, button, input and video with controls on screen
+//            answers a click at its centre: elementFromPoint there is the
+//            element or inside it. Exempt only when what answers is fixed
+//            chrome that is itself clickable (the header's links, the
+//            mode pill, a plane's Pause button) floating over it, as
+//            fixed chrome does over anything scrolled beneath it
 //
 // Exits 1 on any failure; `npm run build` ends with it. --serve builds nothing but starts `next start`
 // on PORT itself (the build script uses it) and stops it after.
@@ -65,6 +72,7 @@ async function startServer() {
 /** In the page: everything wrong at the current scroll position. */
 function inspect({ bleed, bow }) {
   const out = [];
+  out.checked = new Set();
   const main = document.querySelector("main");
   const vis = (r) => r.width > 0 && r.height > 0;
   const name = (el) => {
@@ -116,6 +124,32 @@ function inspect({ bleed, bow }) {
     }
   }
 
+  // Blocked: every control on screen answers at its centre
+  const fixedOf = (el) => {
+    for (let a = el; a; a = a.parentElement) if (getComputedStyle(a).position === "fixed") return a;
+    return null;
+  };
+  // (the header's own links and buttons too: nothing may sit over the nav)
+  const controls = document.querySelectorAll(
+    "header a[href], header button, main a[href], main button, main input, main select, main textarea, main video[controls], main summary",
+  );
+  for (const el of controls) {
+    if (!shown(el)) continue;
+    const r = el.getBoundingClientRect();
+    if (!vis(r)) continue;
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+    const hit = document.elementFromPoint(x, y);
+    out.checked.add(el);
+    if (!hit || el === hit || el.contains(hit)) continue;
+    // Fixed chrome that is itself clickable, floating over what scrolls beneath it
+    const chrome = fixedOf(hit);
+    if (chrome && hit.closest("a[href], button, input, select, textarea, summary, [role=button]")) continue;
+    const hd = `<${hit.tagName.toLowerCase()} class="${String(hit.className).slice(0, 50)}">`;
+    out.push(`blocked: ${name(el)} at (${Math.round(x)},${Math.round(y)}) answered by ${hd}`);
+  }
+
   // Clipping: every text node against every clipping ancestor
   const clippers = new Map();
   const clipsOf = (el) => {
@@ -145,7 +179,9 @@ function inspect({ bleed, bow }) {
       }
     }
   }
-  return out;
+  // (how many controls were tried, by a stable key, so a pass is never vacuous)
+  const keys = [...out.checked].map((el) => el.outerHTML.slice(0, 120));
+  return { found: [...out], keys };
 }
 
 let server = null;
@@ -173,10 +209,13 @@ await session(async () => {
       await page.waitForTimeout(1200);
       const height = await page.evaluate(() => document.documentElement.scrollHeight);
       const seen = new Map();
+      const tried = new Set();
       for (let y = 0; y <= height; y += H / 2) {
         await page.evaluate((y) => (window.__lenis ? window.__lenis.scrollTo(y, { immediate: true }) : window.scrollTo(0, y)), y);
         await page.waitForTimeout(60);
-        for (const f of await page.evaluate(inspect, { bleed: MEDIA_BLEED, bow: BOW })) if (!seen.has(f)) seen.set(f, Math.round(y));
+        const res = await page.evaluate(inspect, { bleed: MEDIA_BLEED, bow: BOW });
+        res.keys.forEach((k) => tried.add(k));
+        for (const f of res.found) if (!seen.has(f)) seen.set(f, Math.round(y));
       }
       const tag = `${slug} @ ${W}x${H}`;
       if (seen.size) {
@@ -184,12 +223,12 @@ await session(async () => {
         console.log(`FAIL ${tag}: ${seen.size}`);
         for (const [f, y] of seen) console.log(`  y=${y}  ${f}`);
       } else {
-        console.log(`ok   ${tag}`);
+        console.log(`ok   ${tag} (${tried.size} controls answered a click at their centre)`);
       }
       await ctx.close();
     }
   }
   server?.kill();
-  console.log(failed ? `case-study-text: ${failed} failure(s)` : "case-study-text: no media over text, no text clipped");
+  console.log(failed ? `case-study-text: ${failed} failure(s)` : "case-study-text: no media over text, no text clipped, every control answers");
   return failed ? 1 : 0;
 });
