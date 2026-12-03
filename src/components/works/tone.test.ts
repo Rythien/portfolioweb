@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MIN_CONTRAST, TONE, hexToRgb, oklchToRgb, rgbToHex, rgbToOklch, toneAt } from "./tone.ts";
+import { MIN_CONTRAST, TONE, hexToRgb, inRose, oklchToRgb, rgbToHex, rgbToOklch, toneAt } from "./tone.ts";
 
 test("OKLCH round-trips sRGB", () => {
   for (const hex of ["#e9e7e2", "#1a1a1e", "#07062b", "#f2efe9", "#ff8800"]) {
@@ -30,6 +30,24 @@ test("ink and muted ink hold 4.5:1 at every tone, as served (hex)", () => {
     assert.ok(c.faint >= MIN_CONTRAST.large, `faint ${c.faint.toFixed(3)} at t=${t}`);
   }
   console.log(`  lowest across the range: ink ${worst.ink.toFixed(2)}:1, muted ${worst.muted.toFixed(2)}:1, faint ${worst.faint.toFixed(2)}:1`);
+});
+
+test("navy to warm never passes through rose", () => {
+  // As served: any background with visible colour (chroma > 0.02) must sit
+  // outside the rose band, top and bottom of the viewport alike
+  let worst = 0;
+  for (let i = 0; i <= 2000; i++) {
+    const t = 1 + i / 2000;
+    const c = toneAt(t);
+    for (const hex of [c.top, c.bottom]) {
+      const o = rgbToOklch(hexToRgb(hex));
+      if (o.c > 0.02) assert.ok(!inRose(o.h), `${hex} (h ${o.h.toFixed(0)}, c ${o.c.toFixed(3)}) at t=${t}`);
+      else worst = Math.max(worst, o.c);
+    }
+  }
+  // ... and it does pass through (near) grey at the middle
+  const mid = rgbToOklch(hexToRgb(toneAt(1.5).top));
+  assert.ok(mid.c < 0.01, `chroma at the middle ${mid.c.toFixed(3)}`);
 });
 
 test("the ink switches once each way, outright", () => {
