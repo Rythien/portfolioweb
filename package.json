@@ -4,9 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "prebuild": "node scripts/gen/posters.mjs",
-    "build": "next build",
-    "postbuild": "node scripts/verify/case-study-text.mjs --serve",
+    "build": "node scripts/gen/posters.mjs && next build && node scripts/verify/case-study-text.mjs --serve",
     "start": "next start",
     "lint": "eslint .",
     "gen:covers": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/gen/covers.mjs",

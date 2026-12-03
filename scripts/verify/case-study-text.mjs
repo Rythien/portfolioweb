@@ -17,8 +17,8 @@
 //            auto / scroll, or clip-path). Skipped: aria-hidden subtrees
 //            (Swap's second copy is clipped by design) and .sr-only
 //
-// Exits 1 on any failure. --serve builds nothing but starts `next start`
-// on PORT itself (the postbuild hook uses it) and stops it after.
+// Exits 1 on any failure; `npm run build` ends with it. --serve builds nothing but starts `next start`
+// on PORT itself (the build script uses it) and stops it after.
 //
 //   node scripts/verify/case-study-text.mjs [base=http://localhost:3100] [--serve] [--slug=x]
 //

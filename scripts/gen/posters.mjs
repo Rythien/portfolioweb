@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Every clip under public/projects has a poster (prebuild).
+// Every clip under public/projects has a poster (the first step of `npm run build`).
 //
 // A video plane draws its poster until the video has a frame of its own
 // (case-study/warp/WarpCanvas.tsx), and the DOM player shows it before
