@@ -15,6 +15,8 @@
 // --software: SwiftShader instead of the GPU (slow renderers show GPU cost
 // in the frame times; a fast GPU at 60 Hz hides it). Both print the shard
 // canvases' own render time per frame, CPU and GPU (timer queries), by layer.
+// --novideo: the panels' videos are never fetched (they show their posters),
+// to tell their start-up apart from everything else.
 import { chromium } from "playwright";
 import { mkdirSync, rmSync, writeFileSync } from "fs";
 import { join, resolve } from "path";
@@ -27,6 +29,7 @@ const STILLS = args.includes("--stills");
 const VIDEO = args.includes("--video");
 const FRAMES = args.includes("--frames");
 const SOFTWARE = args.includes("--software");
+const NOVIDEO = args.includes("--novideo");
 const REDUCED = args.includes("--reduced");
 const DREAM = args.includes("--dream");
 const OUT = resolve(args.find((a) => a.startsWith("--out="))?.slice(6) ?? "shots/works");
@@ -42,6 +45,7 @@ async function open(browser, { gpu = false } = {}) {
   });
   // The shard canvases' per-frame CPU and GPU render times (WorksShards Render)
   if (gpu) await ctx.addInitScript(() => { window.__worksGpu = []; window.__worksGlass = {}; });
+  if (NOVIDEO) await ctx.route(/\.(mp4|webm|mov)(\?|$)/, (r) => r.abort());
   const page = await ctx.newPage();
   await page.goto(`${BASE}/?nopreload=1&mode=${DREAM ? "dream" : "wake"}`, { waitUntil: "load" });
   await page.waitForTimeout(2500);
@@ -112,6 +116,15 @@ await session(async () => {
   // The scroll: from just before Works to Contact, at an even wheel rate
   // sized so it gets there in ~9 s (the pan's length depends on the width)
   const run = async (page, onStart) => {
+    // The shard canvases warm up while the hero is idle (WorksShards): a
+    // reader who has spent a few seconds on the hero arrives after it
+    if (W >= 768 && !REDUCED) {
+      const warm = await page
+        .waitForFunction(() => window.__worksWarm?.back && window.__worksWarm?.front && window.__worksWarm, null, { timeout: 20000 })
+        .then((h) => h.jsonValue())
+        .catch(() => null);
+      console.log(warm ? `  shard warm-up done at ${(Math.max(warm.back, warm.front) / 1000).toFixed(1)} s after load` : "  shard warm-up NOT done after 20 s");
+    }
     const from = await yFor(page, ["q", -0.02]);
     const to = await yFor(page, ["contact", 0.55]);
     await page.evaluate((y) => window.__lenis?.scrollTo(y, { immediate: true }) ?? window.scrollTo(0, y), from);
@@ -141,7 +154,27 @@ await session(async () => {
     const { ctx, page } = await open(browser, { gpu: true });
     await run(page, () =>
       page.evaluate(() => {
-        const w = (window.__t = { dts: [], qs: [] });
+        const w = (window.__t = { dts: [], qs: [], loaf: [] });
+        // Long animation frames over 32 ms, with what ran in them
+        try {
+          new PerformanceObserver((list) => {
+            for (const e of list.getEntries()) {
+              if (e.duration <= 32) continue;
+              const wt = document.getElementById("works").getBoundingClientRect().top;
+              const st = document.getElementById("works-converge").getBoundingClientRect().top;
+              w.loaf.push({
+                q: (innerHeight - wt) / Math.max(1, st - wt),
+                ms: Math.round(e.duration),
+                block: Math.round(e.blockingDuration),
+                render: Math.round(e.renderStart ? e.startTime + e.duration - e.renderStart : 0),
+                style: Math.round(e.styleAndLayoutStart ? e.startTime + e.duration - e.styleAndLayoutStart : 0),
+                scripts: e.scripts
+                  .filter((x) => x.duration > 4)
+                  .map((x) => `${x.invokerType}:${x.invoker} ${Math.round(x.duration)}ms ${(x.sourceFunctionName || "?")}@${(x.sourceURL || "").split("/").pop()}:${x.sourceCharPosition}`),
+              });
+            }
+          }).observe({ type: "long-animation-frame" });
+        } catch {}
         const works = document.getElementById("works");
         const stage = document.getElementById("works-converge");
         let last = performance.now();
@@ -156,6 +189,7 @@ await session(async () => {
       }),
     );
     const t = await page.evaluate(() => { cancelAnimationFrame(window.__t.raf); return window.__t; });
+    for (const l of t.loaf) console.log(`  long frame at q ${l.q.toFixed(2)}: ${l.ms} ms (blocking ${l.block}, render+paint ${l.render}, style/layout ${l.style}): ${l.scripts.join("; ") || "no script over 4 ms"}`);
     const arrival = t.dts.slice(1).filter((_, i) => t.qs[i + 1] > -0.1 && t.qs[i + 1] < 0.25);
     const dts = t.dts.slice(1).sort((a, b) => a - b);
     const gpu = await page.evaluate(() => window.__worksGpu ?? []);

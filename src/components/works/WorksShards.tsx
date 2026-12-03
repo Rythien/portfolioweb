@@ -16,7 +16,7 @@ import {
   thicknessFor,
 } from "@/components/crystal/crystalMaterial";
 import { TARGET_SIZE } from "@/components/crystal/crystalGen";
-import { useGfxProfile } from "@/components/scene/warm";
+import { guardScene, useGfxProfile, warmObject, whenSettled } from "@/components/scene/warm";
 import { crystalBox } from "@/components/crystal/screenBox";
 import { ease } from "@/lib/motion";
 import { worksState } from "./worksState";
@@ -131,6 +131,27 @@ const setHex = (v: THREE.Vector3, hex: string) => {
 
 export type ShardLayer = "back" | "front";
 
+/**
+ * Warm-up (scene/warm.ts), as the hero crystal's: once the hero's own
+ * programs are linked (page phase up to HERO_SETTLED), each canvas's
+ * programs (the shard glass, the re-formed crystal's, the cheap stand-in,
+ * the backdrop) compile through the same queue, one per idle slot, and
+ * then one hidden PRIME frame draws everything at no opacity, so the first
+ * frame Works is seen uploads nothing (geometry, the backdrop target,
+ * uniforms, the environment's PMREM). The scene is guarded from then on
+ * (or from its first frame, if the reader gets there first): anything
+ * still unlinked draws as a stand-in instead of blocking.
+ */
+const HERO_SETTLED = 11;
+const WARM_PRIORITY = 25;
+/** Layers drawing their prime frame (Render leaves it out of the timings). */
+const priming = new Set<ShardLayer>();
+const whenIdle = (cb: () => void) => {
+  const ric = (window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
+  if (ric) ric(cb, { timeout: 500 });
+  else window.setTimeout(cb, 50);
+};
+
 function seeded(seed: number) {
   let s = seed;
   return () => {
@@ -214,7 +235,15 @@ function Field({ layer, variant, still }: { layer: ShardLayer; variant: "wake" |
   const cheap = useRef<THREE.MeshPhysicalMaterial | null>(null);
   const wearsCheap = useRef<boolean[]>([]);
   const backdrop = useRef<Backdrop | null>(null);
+  const holder = useRef<THREE.Mesh>(null);
   const size = useThree((s) => s.size);
+  const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
+  const camera = useThree((s) => s.camera);
+  const advance = useThree((s) => s.advance);
+  /** The scene's guard (installed once), and the prime frame's flag. */
+  const unguard = useRef<(() => void) | null>(null);
+  const prime = useRef(false);
   /** The hero crystal on screen (centre and radius, px), while they break out of it. */
   const origin = useRef({ x: 0, y: 0, r: 0, frame: -1 });
   useEffect(() => {
@@ -227,9 +256,58 @@ function Field({ layer, variant, still }: { layer: ShardLayer; variant: "wake" |
     };
   }, []);
 
+  // Warm-up: guard, compile in the queue, then the prime frame (see HERO_SETTLED)
+  useEffect(() => {
+    let live = true;
+    let timer = 0;
+    const guard = () => {
+      unguard.current ??= guardScene(scene, gl, { phase: "page", priority: () => WARM_PRIORITY });
+    };
+    const poll = () => {
+      if (!live) return;
+      const targets: [THREE.Object3D, THREE.Scene, THREE.Camera, "screen" | "fbo"][] = [];
+      group.current?.children.forEach((o) => targets.push([o, scene, camera, "screen"]));
+      if (holder.current) targets.push([holder.current, scene, camera, "screen"]);
+      if (whole.current) targets.push([whole.current, scene, camera, "screen"]);
+      const b = backdrop.current;
+      if (b) targets.push([b.quad, b.scene, b.camera, "fbo"]);
+      const linked = targets.map(([o, sc, cam, kind]) => warmObject(gl, o, sc, cam, { kind, priority: WARM_PRIORITY })).every(Boolean);
+      if (!linked || !b) {
+        timer = window.setTimeout(poll, 120);
+        return;
+      }
+      whenIdle(() => {
+        if (!live) return;
+        prime.current = true;
+        priming.add(layer);
+        advance(performance.now());
+        priming.delete(layer);
+        prime.current = false;
+        // Test hook: when each layer was ready
+        const w = window as unknown as { __worksWarm?: Record<string, number> };
+        (w.__worksWarm ??= {})[layer] = performance.now();
+      });
+    };
+    const stop = whenSettled("page", HERO_SETTLED, () => {
+      guard();
+      poll();
+    });
+    return () => {
+      live = false;
+      stop();
+      window.clearTimeout(timer);
+    };
+  }, [gl, scene, camera, advance, layer, shardGlass, wholeGlass, cheapGlass]);
+  useEffect(() => () => {
+    unguard.current?.();
+    unguard.current = null;
+  }, []);
+
   useFrame((state) => {
     const g = group.current;
     if (!g) return;
+    // Seen before the warm-up got to it: guarded from this frame on
+    unguard.current ??= guardScene(scene, gl, { phase: "page", priority: () => WARM_PRIORITY });
     const w = worksState;
     const aspect = size.width / size.height;
     const time = still ? 0 : state.clock.elapsedTime;
@@ -329,6 +407,26 @@ function Field({ layer, variant, still }: { layer: ShardLayer; variant: "wake" |
       if (m.visible) refracting = true;
     }
 
+    // The prime frame: every mesh and every glass drawn once, at no opacity
+    const h = holder.current;
+    if (h) h.visible = false;
+    if (prime.current) {
+      g.children.forEach((o, n) => {
+        const real = realGlass.current[n];
+        if (real) (o as THREE.Mesh).material = real;
+        o.visible = true;
+        if (real) real.opacity = 0;
+      });
+      if (h) h.visible = true;
+      if (cheapMat) cheapMat.opacity = 0;
+      if (m) {
+        m.visible = true;
+        (m.material as THREE.Material).opacity = 0;
+      }
+      wearsCheap.current = [];
+      refracting = true;
+    }
+
     // The page behind the glass, for the refraction (only while some glass is up)
     const b = backdrop.current;
     if (b && refracting) {
@@ -370,8 +468,9 @@ function Field({ layer, variant, still }: { layer: ShardLayer; variant: "wake" |
           </mesh>
         ))}
       </group>
-      {/* Holder for the small shards' stand-in glass (worn under SHARD_CHEAP_PX) */}
-      <mesh visible={false}>
+      {/* Holder for the small shards' stand-in glass (worn under SHARD_CHEAP_PX);
+          a shard's geometry, so its program is the one the shards will use */}
+      <mesh ref={holder} geometry={shards[0]?.geometry} visible={false} frustumCulled={false}>
         <meshPhysicalMaterial
           ref={(m: THREE.MeshPhysicalMaterial | null) => {
             applyCrystalShader(m);
@@ -439,8 +538,10 @@ function Render({ layer }: { layer: ShardLayer }) {
     const { ctx, ext } = timer(state.gl);
     if (o.q && ext) {
       ctx.endQuery(ext.TIME_ELAPSED_EXT);
-      pending.current.push({ q: o.q, cpu });
-    } else {
+      // (the prime frame is closed but not counted: nobody sees it)
+      if (priming.has(layer)) ctx.deleteQuery(o.q);
+      else pending.current.push({ q: o.q, cpu });
+    } else if (!priming.has(layer)) {
       out.push({ layer, cpu, gpu: NaN });
     }
   }, 1);
