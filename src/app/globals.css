@@ -302,6 +302,20 @@ html.lenis, html.lenis body {
   display: inline-grid;
   overflow: clip;
   margin-bottom: -0.25em;
+  /* The copies move under a still pointer (a hover starts the swap, so a
+     press and its release land on different copies, or past them, and
+     the click went to an ancestor instead of the link). They are never
+     the target: the link or button around them is, and it never moves */
+  pointer-events: none;
+}
+
+/* The control around a swap is the hit layer, so it needs a box of its
+   own: an inline link's box is only its font's content area, shorter
+   than the swapped label. Base layer, so any display utility wins */
+@layer base {
+  a:has(.swap) {
+    display: inline-block;
+  }
 }
 
 .swap,
@@ -384,6 +398,8 @@ html.lenis, html.lenis body {
   display: inline-grid;
   overflow: clip;
   vertical-align: bottom;
+  /* GSAP moves the two labels: the button takes the click, never them */
+  pointer-events: none;
 }
 
 .copy-morph > * {
@@ -601,6 +617,23 @@ html.lenis, html.lenis body {
   scale: 0.97;
 }
 
+/* The press shrinks the control under the pointer: released near an edge
+   (outside the 97% box), the click went to the parent. While pressed it
+   carries an invisible band that, shrunk with it, still covers its whole
+   resting box: 1/0.97 is 3.1% wider, so 1.6% a side. Its box is the
+   containing block; components layer, so absolute/fixed utilities win */
+@layer components {
+  .pressable {
+    position: relative;
+  }
+}
+
+.pressable:active::before {
+  content: "";
+  position: absolute;
+  inset: -1.6%;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pressable:active {
     scale: none;
@@ -618,7 +651,8 @@ html.lenis, html.lenis body {
 
 /* ── Work panels ──────────────────────────────────────────────── */
 
-.work-panel-wrap {
+/* The tilt's parent: the panel rises in it, under the still link */
+.work-panel-rise {
   perspective: 1000px;
 }
 

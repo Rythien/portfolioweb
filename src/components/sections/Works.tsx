@@ -12,6 +12,7 @@ import {
   SCALE,
   TILT,
   maskImage,
+  maskLines,
   prefersReducedMotion,
   revealBlock,
 } from "@/lib/motion";
@@ -29,6 +30,15 @@ gsap.registerPlugin(ScrollTrigger, useGSAP);
 
 /** Horizontal pan only where there is room for it and motion is welcome. */
 const HORIZONTAL = "(min-width: 1024px) and (prefers-reduced-motion: no-preference)";
+
+/** Focus from the keyboard (Tab), not from a press; true where :focus-visible is unknown. */
+function matchesFocusVisible(el: Element) {
+  try {
+    return el.matches(":focus-visible");
+  } catch {
+    return true;
+  }
+}
 
 export default function Works() {
   const sectionRef = useRef<HTMLElement | null>(null);
@@ -86,9 +96,15 @@ export default function Works() {
       // Each project: the head rises, the panel rises, and its art is
       // uncovered inside the frame (the chip overhangs the panel, so the
       // mask goes on the art, never on the panel)
-      q(".work-head").forEach((head) => revealBlock(head, { trigger: head }));
+      // Nothing a click lands on moves: the rows without links rise, the
+      // title rises inside its own link (the link is the mask, and stays),
+      // and the panel rises under its link, which stays where it lands
+      q(".work-head").forEach((head) => {
+        revealBlock(head.querySelectorAll(".work-head-row"), { trigger: head });
+        maskLines(head.querySelector(".work-title-rise"), { trigger: head });
+      });
       q(".work-panel-wrap").forEach((panel) => {
-        revealBlock(panel, { trigger: panel });
+        revealBlock(panel.querySelectorAll(".work-panel-rise"), { trigger: panel, stagger: 0 });
         maskImage(panel.querySelector(".work-frame-art"), { trigger: panel });
       });
 
@@ -160,7 +176,13 @@ export default function Works() {
         };
         const onFocus = (e: FocusEvent) => {
           keepPinStill();
-          const slide = (e.target as Element | null)?.closest<HTMLElement>(".work-slide");
+          // Keyboard focus only. A mouse press focuses the link too, and
+          // scrolling then moved the slide out from under the pointer
+          // between press and release: the click landed on the track and
+          // no project off the centre (or before the pin) could be opened
+          const target = e.target as Element | null;
+          if (!target || !matchesFocusVisible(target)) return;
+          const slide = target.closest<HTMLElement>(".work-slide");
           const st = pan.scrollTrigger;
           if (!slide || !st) return;
           const s = slide.getBoundingClientRect();
@@ -212,7 +234,7 @@ export default function Works() {
               className="work-slide flex flex-col gap-8 sm:gap-12 lg:grid lg:grid-cols-12 lg:gap-x-10 lg:gap-y-6 lg:items-start group-data-[h]/works:w-[var(--slide-w)] group-data-[h]/works:shrink-0"
             >
               <div className="work-head flex flex-col gap-8 sm:gap-12 lg:gap-6 lg:col-start-8 lg:col-span-5 wide:col-start-9 wide:col-span-4 lg:row-start-1">
-                <div className="flex items-baseline justify-between border-b border-rule pb-4 font-mono text-label text-ink/80">
+                <div className="work-head-row flex items-baseline justify-between border-b border-rule pb-4 font-mono text-label text-ink/80">
                   <div className="flex items-center gap-4">
                     <span className="text-ink font-medium tabular-nums">
                       {projectCounter(project)}
@@ -228,16 +250,23 @@ export default function Works() {
 
                 <div className="flex flex-col gap-6">
                   <h3 className="font-[family-name:var(--font-sans)] text-h1 lg:text-h2 uppercase text-ink">
+                    {/* The link is the title's hit layer and never moves:
+                        its text rises in it on entry and swaps on hover,
+                        both inside its clip, neither taking the pointer */}
                     <Link
                       href={`/project/${project.slug}`}
+                      className="block w-fit overflow-clip -mb-[0.25em]"
                     >
-                      <Swap>
-                        <TitleWithAccent project={project} />
-                      </Swap>
+                      {/* pb: the swap's descender room, inside the clip */}
+                      <span className="work-title-rise block pb-[0.25em] pointer-events-none">
+                        <Swap>
+                          <TitleWithAccent project={project} />
+                        </Swap>
+                      </span>
                     </Link>
                   </h3>
 
-                  <div className="flex flex-col gap-4">
+                  <div className="work-head-row flex flex-col gap-4">
                     <div className="flex flex-wrap gap-2 font-mono text-label text-ink/80">
                       <span>Roles:</span>
                       {project.roles.map((r, i) => (
@@ -267,19 +296,25 @@ export default function Works() {
               {/* Panel: slides in from the right, tilts on hover, chip
                   refracts it, click opens the case study */}
               <div className="work-panel-wrap relative lg:col-span-7 wide:col-span-8 lg:row-start-1 lg:row-span-2">
-                <div className="work-panel-tilt relative will-change-transform">
-                  {/* Frame: a 1px rule around a mat of the elevated
-                      surface, the art inset in it behind a hairline */}
-                  <div className="work-frame dream-glass relative p-2 sm:p-3">
-                    <div className="work-frame-art relative overflow-hidden">
-                      <div className="work-art-drift scale-[1.07] will-change-transform">
-                        <ProjectVideo
-                          variant="loop"
-                          src={project.video.preview}
-                          label={project.video.previewLabel}
-                          dreamSrc={project.cover.dreamSrc}
-                          sizes="(min-width: 1280px) 1152px, (min-width: 1024px) calc(100vw - 128px), (min-width: 640px) calc(100vw - 80px), calc(100vw - 48px)"
-                        />
+                {/* The panel's hit layer: still, the size of the panel at
+                    rest. The panel rises and tilts under it, never it */}
+                <div className="relative">
+                  <div className="work-panel-rise">
+                    <div className="work-panel-tilt relative will-change-transform">
+                      {/* Frame: a 1px rule around a mat of the elevated
+                          surface, the art inset in it behind a hairline */}
+                      <div className="work-frame dream-glass relative p-2 sm:p-3">
+                        <div className="work-frame-art relative overflow-hidden">
+                          <div className="work-art-drift scale-[1.07] will-change-transform">
+                            <ProjectVideo
+                              variant="loop"
+                              src={project.video.preview}
+                              label={project.video.previewLabel}
+                              dreamSrc={project.cover.dreamSrc}
+                              sizes="(min-width: 1280px) 1152px, (min-width: 1024px) calc(100vw - 128px), (min-width: 640px) calc(100vw - 80px), calc(100vw - 48px)"
+                            />
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -296,7 +331,7 @@ export default function Works() {
                     Plain text on purpose, nothing here is a link. It sits
                     under the panel in the panel's own column, so a long
                     description beside it can't push it down onto the pill */}
-                <p className="mt-4 sm:mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 font-mono text-label text-ink/80">
+                <p className="work-panel-rise mt-4 sm:mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 font-mono text-label text-ink/80">
                   <span>Video preview</span>
                   <span>Code on request</span>
                   {project.dataNote && <span>{project.dataNote}</span>}
