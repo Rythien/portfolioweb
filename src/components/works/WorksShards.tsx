@@ -223,6 +223,48 @@ function Field({ layer, variant, still }: { layer: ShardLayer; variant: "wake" |
   );
 }
 
+/** Test hook (scripts/shot/works-choreo.mjs --frames): window.__worksGpu, when a run sets it to []. */
+type GpuSample = { layer: ShardLayer; gpu: number; cpu: number };
+type TimerExt = { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number };
+
+/**
+ * Renders the layer (R3F's own render, taken over at priority 1 so it can
+ * be timed): with window.__worksGpu set, each frame's CPU time and, where
+ * EXT_disjoint_timer_query_webgl2 is there, its GPU time are pushed to it.
+ */
+function Render({ layer }: { layer: ShardLayer }) {
+  const pending = useRef<{ q: WebGLQuery; cpu: number }[]>([]);
+  useFrame((state) => {
+    const out = (window as unknown as { __worksGpu?: GpuSample[] }).__worksGpu;
+    if (!out) {
+      state.gl.render(state.scene, state.camera);
+      return;
+    }
+    const ctx = state.gl.getContext() as WebGL2RenderingContext;
+    const ext = ctx.getExtension("EXT_disjoint_timer_query_webgl2") as TimerExt | null;
+    // Results of earlier frames, as they come in (never waits)
+    while (ext && pending.current.length) {
+      const { q, cpu } = pending.current[0];
+      if (!ctx.getQueryParameter(q, ctx.QUERY_RESULT_AVAILABLE)) break;
+      pending.current.shift();
+      if (!ctx.getParameter(ext.GPU_DISJOINT_EXT)) out.push({ layer, cpu, gpu: ctx.getQueryParameter(q, ctx.QUERY_RESULT) / 1e6 });
+      ctx.deleteQuery(q);
+    }
+    const q = ext ? ctx.createQuery() : null;
+    if (q && ext) ctx.beginQuery(ext.TIME_ELAPSED_EXT, q);
+    const t0 = performance.now();
+    state.gl.render(state.scene, state.camera);
+    const cpu = performance.now() - t0;
+    if (q && ext) {
+      ctx.endQuery(ext.TIME_ELAPSED_EXT);
+      pending.current.push({ q, cpu });
+    } else {
+      out.push({ layer, cpu, gpu: NaN });
+    }
+  }, 1);
+  return null;
+}
+
 /**
  * One layer's canvas: fixed over the viewport, shown (and rendering) only
  * while the choreography is on screen. Reduced motion renders once and
@@ -275,6 +317,7 @@ export default function WorksShards({
           <StudioEnvironment variant={variant} />
           <Field layer={layer} variant={variant} still={still} />
         </Suspense>
+        <Render layer={layer} />
       </Canvas>
     </div>
   );
