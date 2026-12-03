@@ -121,7 +121,10 @@ html[data-mode="dream"] {
   body {
     background-color: var(--t-surface);
     color: var(--t-ink);
-    overflow-x: hidden;
+    /* clip, not hidden: hidden made body a scroll container (overflow-y
+       computes to auto) that never scrolls, and every position: sticky
+       inside it stayed put (the case study's title and stills) */
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     font-family: var(--font-sans);
