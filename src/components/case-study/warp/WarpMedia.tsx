@@ -94,7 +94,7 @@ export default function WarpMedia({
   }, [warps, paused]);
 
   return (
-    <div ref={boxRef} className={`relative w-full ${aspect} overflow-hidden bg-surface-elevated ${className}`}>
+    <div ref={boxRef} data-media="" className={`relative w-full ${aspect} overflow-hidden bg-surface-elevated ${className}`}>
       {image ? (
         <>
           <Image
