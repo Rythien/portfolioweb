@@ -13,7 +13,7 @@ export default function PhoneClips({ clips }: { clips: PhoneClip[] }) {
         {clips.map((clip, i) => (
           <figure key={clip.src} className="flex flex-col items-center gap-4 w-full max-w-[15rem]">
             {/* The device: a dark bezel with rounded corners, nothing else */}
-            <div className="w-full rounded-[2.25rem] bg-[#15171c] p-[0.55rem] shadow-[0_1px_0_rgba(255,255,255,0.08)_inset]">
+            <div data-media="dom" className="w-full rounded-[2.25rem] bg-[#15171c] p-[0.55rem] shadow-[0_1px_0_rgba(255,255,255,0.08)_inset]">
               <div className="overflow-hidden rounded-[1.75rem]">
                 <ProjectVideo
                   variant="loop"

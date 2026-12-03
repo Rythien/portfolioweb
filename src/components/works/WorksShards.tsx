@@ -260,7 +260,11 @@ export default function WorksShards({
 
   return (
     <div ref={host} aria-hidden="true" className={`fixed inset-0 pointer-events-none ${className}`} style={{ visibility: "hidden" }}>
+      {/* pointer-events none on R3F's own wrapper: it sets auto there, over
+          the host's none, and the FRONT layer (z-2) then took every click
+          on the Works links. Nothing here uses R3F's pointer events */}
       <Canvas
+        style={{ pointerEvents: "none" }}
         dpr={[1, 1.5]}
         frameloop="never"
         camera={{ fov: FOV, position: [0, 0, CAM_Z], near: 0.1, far: 40 }}

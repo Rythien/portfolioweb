@@ -137,7 +137,11 @@ export default function SceneRoot() {
           antialias: false,
           powerPreference: "high-performance",
         }}
-        style={{ position: "absolute", inset: 0 }}
+        // pointer-events none on R3F's own wrapper (it sets auto there, over
+        // the host's none). The scene's interactions all listen on window or
+        // the hero section (CrystalHover, Compositor, WakeScene), never on
+        // the canvas; R3F's pointer events are unused
+        style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
         frameloop={reducedMotion ? "demand" : "always"}
         onCreated={(state) => {
           canvasRef.current = state;

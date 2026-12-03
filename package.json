@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "node scripts/gen/posters.mjs && next build && node scripts/verify/case-study-text.mjs --serve",
     "start": "next start",
     "lint": "eslint .",
     "gen:covers": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/gen/covers.mjs",
@@ -16,7 +16,8 @@
     "test:motion": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/lib/motion.test.ts",
     "test:void": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/components/void/engine.test.ts",
     "test:palette": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/lib/palette.test.ts",
-    "test:tone": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/components/works/tone.test.ts"
+    "test:tone": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/components/works/tone.test.ts",
+    "test:case-study": "node scripts/verify/case-study-text.mjs"
   },
   "dependencies": {
     "@gsap/react": "^2.1.2",

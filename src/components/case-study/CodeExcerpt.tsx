@@ -51,7 +51,8 @@ export default async function CodeExcerpt({ excerpt, n }: { excerpt: Excerpt; n:
           <span className="normal-case tracking-normal">{excerpt.file}</span>
           <span className="tabular-nums">{String(n).padStart(2, "0")}</span>
         </div>
-        <pre className="overflow-x-auto px-4 py-4 font-mono text-[0.875rem] leading-relaxed text-ink" tabIndex={0}>
+        {/* Long lines wrap (never a sideways scroll that hides them: scripts/verify/case-study-text.mjs) */}
+        <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] px-4 py-4 font-mono text-[0.875rem] leading-relaxed text-ink">
           <code>{highlight(code)}</code>
         </pre>
       </div>
