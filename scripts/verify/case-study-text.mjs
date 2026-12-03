@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Case-study text is never covered or cut, and every control answers a
+// Case-study text is never covered or cut, and every control takes a REAL
 // click, on the case studies (src/app/project/[slug]/page.tsx) and on the
-// home page (where a fixed canvas once took every click on Works).
-// For every case study at 1440x900, 1024x768 and 390x844, scrolling the
-// whole page half a viewport at a time (sticky media move), at each step:
+// home page. For every case study at 1440x900, 1024x768 and 390x844,
+// scrolling the whole page half a viewport at a time (sticky media move),
+// at each step:
 //
 //   overlap  no media box ([data-media]) intersects any paragraph, list
 //            item, caption, label or heading box. Each box is grown by
@@ -18,21 +18,38 @@
 //            inside each ancestor that clips (overflow hidden / clip /
 //            auto / scroll, or clip-path). Skipped: aria-hidden subtrees
 //            (Swap's second copy is clipped by design) and .sr-only
-//   blocked  every link, button, input and video with controls on screen
-//            answers a click at its centre: elementFromPoint there is the
-//            element or inside it. Exempt only when what answers is fixed
-//            chrome that is itself clickable (the header's links, the
-//            mode pill, a plane's Pause button) floating over it, as
-//            fixed chrome does over anything scrolled beneath it
+//   missed   every link, button, input and video with controls on screen
+//            takes a real click at its centre, the way a person makes
+//            one: the mouse moves there, rests HOVER_MS (the hover has
+//            started: labels swap, panels tilt, magnets lean), presses,
+//            holds HOLD_MS, and lets go at the same point. Passes only if
+//            the click event is delivered to the control (its own click
+//            listener runs). That is what failed: a hover moved the label
+//            from under the pointer between press and release, so the
+//            click went to an ancestor, while elementFromPoint (no hover,
+//            no press) still said the link was there. The click is then
+//            stopped at the control, so nothing navigates or toggles;
+//            the Works grid below lets its clicks through. Exempt only
+//            when the click lands on fixed chrome that is itself
+//            clickable (the header, the mode pill, a plane's Pause)
+//            floating over the control, as it floats over anything
+//            scrolled beneath it
 //
 // The home page (/), at the same three widths, at HOME_STOPS scroll
-// positions from top to bottom: blocked only (the overlap and clipping
+// positions from top to bottom: missed only (the overlap and clipping
 // rules are the case-study layout's; the home page clips by design).
+//
+// Then the Works grid, at the same three widths: each project in turn is
+// brought to the centre of the screen (the pinned carousel scrolled until
+// that slide is centred; stacked, below 1024, its control centred), and
+// its title, its panel and its Case Study link each take a real click,
+// hover first, from a fresh load. Passes only if the page then navigates
+// to that project's case study.
 //
 // Exits 1 on any failure; `npm run build` ends with it. --serve builds nothing but starts `next start`
 // on PORT itself (the build script uses it) and stops it after.
 //
-//   node scripts/verify/case-study-text.mjs [base=http://localhost:3100] [--serve] [--slug=x | --home]
+//   node scripts/verify/case-study-text.mjs [base=http://localhost:3100] [--serve] [--slug=x | --home | --works]
 //
 // No browser (a CI image without Edge or Chromium): it fails and says how
 // to skip on purpose: CASE_STUDY_CHECK=skip.
@@ -45,8 +62,9 @@ const SERVE = args.includes("--serve");
 const PORT = 3197;
 const BASE = SERVE ? `http://localhost:${PORT}` : (args.find((a) => a.startsWith("http")) ?? "http://localhost:3100");
 const ONLY = args.find((a) => a.startsWith("--slug="))?.slice(7);
-/** --home: the home page only. */
+/** --home: the home page only (its controls, then the Works grid). --works: the Works grid only. */
 const HOME_ONLY = args.includes("--home");
+const WORKS_ONLY = args.includes("--works");
 const SLUGS = ONLY ? [ONLY] : ["nova-delivers", "alveronium", "care-ops", "care-ops-site"];
 const SIZES = [[1440, 900], [1024, 768], [390, 844]];
 /** The planes reach this far past their box at rest (bend, shadow edge). */
@@ -55,6 +73,15 @@ const MEDIA_BLEED = 8;
 const HOME_STOPS = 10;
 /** ... and in motion (warpShader WARP.bowMax / bowCap, VELOCITY.warpScaleMax). */
 const BOW = { share: 0.08, cap: 64, scale: 1.02 };
+/**
+ * A click: the pointer rests this long before the press (the hover is
+ * under way: --dur-hover-in is 400ms, so the label is mid-swap, moving
+ * fastest), and the button is held this long (a quick human click).
+ */
+const HOVER_MS = 120;
+const HOLD_MS = 90;
+/** Works: how long a centred slide is given to settle (its reveal is DURATION.standard, 0.8 s). */
+const WORKS_SETTLE_MS = 1400;
 
 if (process.env.CASE_STUDY_CHECK === "skip") {
   console.log("case-study-text: skipped (CASE_STUDY_CHECK=skip)");
@@ -78,10 +105,18 @@ async function startServer() {
   return child;
 }
 
-/** In the page: everything wrong at the current scroll position. */
-function inspect({ bleed, bow, only }) {
+/** A real click at (x, y): hover first, then press and release at the same point. */
+async function realClick(page, x, y) {
+  await page.mouse.move(x, y);
+  await page.waitForTimeout(HOVER_MS);
+  await page.mouse.down();
+  await page.waitForTimeout(HOLD_MS);
+  await page.mouse.up();
+}
+
+/** In the page: overlap and clipping at the current scroll position. */
+function inspect({ bleed, bow }) {
   const out = [];
-  out.checked = new Set();
   const main = document.querySelector("main");
   const vis = (r) => r.width > 0 && r.height > 0;
   const name = (el) => {
@@ -94,11 +129,10 @@ function inspect({ bleed, bow, only }) {
     return cs.visibility !== "hidden" && cs.display !== "none" && Number(cs.opacity) > 0;
   };
 
-  const all = only !== "blocked";
   // Overlap: media vs text blocks, both on screen
   // (before data-media existed: the WarpMedia box by its classes)
-  const marked = all ? main.querySelectorAll("[data-media]") : [];
-  const media = [...(marked.length || !all ? marked : main.querySelectorAll("figure div.relative.w-full.overflow-hidden"))]
+  const marked = main.querySelectorAll("[data-media]");
+  const media = [...(marked.length ? marked : main.querySelectorAll("figure div.relative.w-full.overflow-hidden"))]
     .map((el) => ({ el, r: el.getBoundingClientRect() }))
     .filter(({ r }) => vis(r) && r.bottom > 0 && r.top < innerHeight);
   const texts = [...main.querySelectorAll("p, li, figcaption, dt, dd, h2, h3, blockquote, pre")]
@@ -134,32 +168,6 @@ function inspect({ bleed, bow, only }) {
     }
   }
 
-  // Blocked: every control on screen answers at its centre
-  const fixedOf = (el) => {
-    for (let a = el; a; a = a.parentElement) if (getComputedStyle(a).position === "fixed") return a;
-    return null;
-  };
-  // Every control in the document (header, main, footer, fixed chrome)
-  const controls = document.querySelectorAll("a[href], button, input, select, textarea, summary, video[controls]");
-  for (const el of controls) {
-    // inert (a suspended page under the game) is not meant to be clicked
-    if (!shown(el) || el.closest("[inert]")) continue;
-    const r = el.getBoundingClientRect();
-    // Visually hidden until focused (the skip link: .sr-only, 1 px): not a click target
-    if (!vis(r) || r.width <= 1 || r.height <= 1 || el.matches(".sr-only")) continue;
-    const x = r.left + r.width / 2;
-    const y = r.top + r.height / 2;
-    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
-    const hit = document.elementFromPoint(x, y);
-    out.checked.add(el);
-    if (!hit || el === hit || el.contains(hit)) continue;
-    // Fixed chrome that is itself clickable, floating over what scrolls beneath it
-    const chrome = fixedOf(hit);
-    if (chrome && hit.closest("a[href], button, input, select, textarea, summary, [role=button]")) continue;
-    const hd = `<${hit.tagName.toLowerCase()} class="${String(hit.className).slice(0, 50)}">`;
-    out.push(`blocked: ${name(el)} at (${Math.round(x)},${Math.round(y)}) answered by ${hd}`);
-  }
-
   // Clipping: every text node against every clipping ancestor
   const clippers = new Map();
   const clipsOf = (el) => {
@@ -169,7 +177,7 @@ function inspect({ bleed, bow, only }) {
     clippers.set(el, c);
     return c;
   };
-  const walker = document.createTreeWalker(all ? main : document.createElement("div"), NodeFilter.SHOW_TEXT, {
+  const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT, {
     acceptNode: (n) => (n.textContent.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
   });
   const range = document.createRange();
@@ -189,9 +197,282 @@ function inspect({ bleed, bow, only }) {
       }
     }
   }
-  // (how many controls were tried, by a stable key, so a pass is never vacuous)
-  const keys = [...out.checked].map((el) => el.outerHTML.slice(0, 120));
-  return { found: [...out], keys };
+  return out;
+}
+
+/** In the page: the controls on screen, tagged (data-clk) so a click can be checked against them. */
+function listControls() {
+  const shown = (el) => {
+    const cs = getComputedStyle(el);
+    return cs.visibility !== "hidden" && cs.display !== "none" && Number(cs.opacity) > 0;
+  };
+  window.__clkN ??= 0;
+  const out = [];
+  // Every control in the document (header, main, footer, fixed chrome)
+  for (const el of document.querySelectorAll("a[href], button, input, select, textarea, summary, video[controls]")) {
+    // inert (a suspended page under the game) is not meant to be clicked
+    if (!shown(el) || el.closest("[inert]")) continue;
+    const r = el.getBoundingClientRect();
+    // Visually hidden until focused (the skip link: .sr-only, 1 px): not a click target
+    if (r.width <= 1 || r.height <= 1 || el.matches(".sr-only")) continue;
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+    const t = (el.textContent || el.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ");
+    const name = `<${el.tagName.toLowerCase()}${el.getAttribute("href") ? ` href="${el.getAttribute("href")}"` : ""}> "${t.slice(0, 50)}"`;
+    if (!el.dataset.clk) el.dataset.clk = String(++window.__clkN);
+    out.push({ id: el.dataset.clk, name, key: `${name}|${el.getAttribute("aria-label") ?? ""}` });
+  }
+  return out;
+}
+
+/**
+ * In the page: arm the click check for one control and return its centre
+ * now. A click delivered to the control is recorded and stopped there
+ * (nothing navigates or toggles); a click anywhere else is recorded and
+ * stopped at the window, so a miss acts on nothing either.
+ */
+function arm(id) {
+  const el = document.querySelector(`[data-clk="${id}"]`);
+  if (!el) return null;
+  const desc = (t) => (t ? `<${t.tagName.toLowerCase()} class="${String(t.className?.baseVal ?? t.className ?? "").slice(0, 50)}">` : "nothing");
+  if (!window.__clkWin) {
+    window.__clkWin = true;
+    window.addEventListener(
+      "click",
+      (e) => {
+        const s = window.__clk;
+        if (!s || s.done) return;
+        s.target = desc(e.target);
+        if (s.el.contains(e.target)) return; // on its way to the control's own listener
+        s.done = true;
+        // Fixed chrome that is itself clickable, floating over what scrolls beneath it
+        let fixed = null;
+        for (let a = e.target; a && a.nodeType === 1; a = a.parentElement) if (getComputedStyle(a).position === "fixed") { fixed = a; break; }
+        s.exempt = !!(fixed && e.target.closest("a[href], button, input, select, textarea, summary, [role=button]"));
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      },
+      true
+    );
+  }
+  if (!el.__clkListener) {
+    el.__clkListener = (e) => {
+      const s = window.__clk;
+      if (!s || s.el !== el || s.done) return;
+      s.got = true;
+      s.done = true;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    el.addEventListener("click", el.__clkListener);
+  }
+  window.__clk = { el, got: false, done: false, exempt: false, target: null, url: location.href };
+  const r = el.getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+}
+
+function clickResult() {
+  const s = window.__clk;
+  return { got: s.got, exempt: s.exempt, target: s.target, moved: location.href !== s.url };
+}
+
+/**
+ * Every control on screen takes a real click. `passedAt` remembers where
+ * each passed, so fixed chrome (the same place at every stop) is clicked
+ * once a page, not at every stop.
+ */
+async function clickEverything(page, passedAt, tried) {
+  const fails = [];
+  const list = await page.evaluate(listControls);
+  for (const c of list) {
+    const at = await page.evaluate(arm, c.id);
+    if (!at || at.x < 0 || at.y < 0 || at.x >= page.viewportSize().width || at.y >= page.viewportSize().height) continue;
+    const pos = `${Math.round(at.x)},${Math.round(at.y)}`;
+    if (passedAt.get(c.key) === pos) continue;
+    await realClick(page, at.x, at.y);
+    await page.waitForTimeout(30);
+    const r = await page.evaluate(clickResult);
+    tried.add(c.key);
+    if (r.got || r.exempt) passedAt.set(c.key, pos);
+    else fails.push(`missed: ${c.name} at (${pos}): the click went to ${r.target ?? "nothing (no click event)"}`);
+    if (r.moved) return { fails: [...fails, `navigated: clicking ${c.name} left the page`], left: true };
+  }
+  return { fails, left: false };
+}
+
+/** In the page: the Works projects, in order (their title links). */
+function worksSlugs() {
+  return [...document.querySelectorAll("#works .work-slide h3 a[href]")].map((a) => a.getAttribute("href").replace("/project/", ""));
+}
+
+/**
+ * In the page: the scroll position that brings slide i's control `part`
+ * to the middle: in the pinned carousel the slide's centre to the screen's
+ * centre (the pan is 1:1 with scroll from the pin's top); stacked, the
+ * control's centre to the screen's middle.
+ */
+function worksScrollFor({ i, part }) {
+  const slide = document.querySelectorAll("#works .work-slide")[i];
+  const pin = document.querySelector("#works .work-pin");
+  const track = document.querySelector("#works .work-track");
+  const ctl = worksControl(slide, part);
+  if (pin && "h" in pin.dataset) {
+    const spacer = pin.parentElement.classList.contains("pin-spacer") ? pin.parentElement : pin;
+    const start = spacer.getBoundingClientRect().top + scrollY;
+    const distance = Math.max(0, track.scrollWidth - innerWidth);
+    const s = slide.getBoundingClientRect();
+    const t = track.getBoundingClientRect();
+    const off = s.left - t.left + s.width / 2 - innerWidth / 2;
+    return { y: start + Math.min(distance, Math.max(0, off)), carousel: true };
+  }
+  const r = ctl.getBoundingClientRect();
+  return { y: scrollY + r.top + r.height / 2 - innerHeight / 2, carousel: false };
+  function worksControl(s, p) {
+    if (p === "title") return s.querySelector("h3 a[href]");
+    if (p === "panel") return s.querySelector(".work-panel-wrap a[href]");
+    return [...s.querySelectorAll("a[href]")].find((a) => /case study/i.test(a.textContent));
+  }
+}
+
+/** In the page: where slide i's control is now, and how far its slide is from the centre. */
+function worksWhere({ i, part }) {
+  const slide = document.querySelectorAll("#works .work-slide")[i];
+  const ctl =
+    part === "title"
+      ? slide.querySelector("h3 a[href]")
+      : part === "panel"
+        ? slide.querySelector(".work-panel-wrap a[href]")
+        : [...slide.querySelectorAll("a[href]")].find((a) => /case study/i.test(a.textContent));
+  const r = ctl.getBoundingClientRect();
+  const s = slide.getBoundingClientRect();
+  window.__worksClick = [];
+  if (!window.__worksLog) {
+    window.__worksLog = true;
+    for (const type of ["pointerdown", "pointerup", "click"]) {
+      window.addEventListener(type, (e) => window.__worksClick?.push(`${type} → <${e.target.tagName.toLowerCase()} class="${String(e.target.className?.baseVal ?? e.target.className).slice(0, 40)}">`), true);
+    }
+  }
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2, off: s.left + s.width / 2 - innerWidth / 2 };
+}
+
+/**
+ * In the page: slide i's control the moment it is shown (every ancestor
+ * visible, none at opacity 0, its centre on screen), or null. Logs the
+ * pointer events from then on.
+ */
+function worksShown({ i, part }) {
+  const slide = document.querySelectorAll("#works .work-slide")[i];
+  const ctl =
+    part === "title"
+      ? slide.querySelector("h3 a[href]")
+      : part === "panel"
+        ? slide.querySelector(".work-panel-wrap a[href]")
+        : [...slide.querySelectorAll("a[href]")].find((a) => /case study/i.test(a.textContent));
+  for (let e = ctl; e; e = e.parentElement) {
+    const cs = getComputedStyle(e);
+    if (cs.visibility === "hidden" || cs.display === "none" || Number(cs.opacity) === 0) return null;
+  }
+  const r = ctl.getBoundingClientRect();
+  const x = r.left + r.width / 2;
+  const y = r.top + r.height / 2;
+  if (x < 10 || y < 10 || x > innerWidth - 10 || y > innerHeight - 10) return null;
+  window.__worksClick = [];
+  if (!window.__worksLog) {
+    window.__worksLog = true;
+    for (const type of ["pointerdown", "pointerup", "click"]) {
+      window.addEventListener(type, (e) => window.__worksClick?.push(`${type} → <${e.target.tagName.toLowerCase()} class="${String(e.target.className?.baseVal ?? e.target.className).slice(0, 40)}">`), true);
+    }
+  }
+  return { x, y, off: 0 };
+}
+
+/**
+ * Each project in turn, each of its title, panel and Case Study link, two
+ * real clicks from fresh loads, both of which must navigate:
+ *   arriving  scrolled toward it like a reader (40 px every 50 ms, from a
+ *             screen before), clicked the moment it is shown: its entrance
+ *             (the rise, the reveal) still playing, the carousel still
+ *             bringing it in. Where it first failed: the head rose out from
+ *             under the pointer between press and release
+ *   centred   the carousel scrolled until its slide is centred (stacked:
+ *             the control centred), settled, then clicked
+ */
+async function worksGrid(browser) {
+  let failed = 0;
+  const PARTS = ["title", "panel", "case"];
+  const lines = [];
+  for (const [W, H] of SIZES) {
+    const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
+    const page = await ctx.newPage();
+    const home = async () => {
+      await page.goto(`${BASE}/?nopreload=1&mode=wake`, { waitUntil: "load" });
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(2500);
+    };
+    await home();
+    const slugs = await page.evaluate(worksSlugs);
+    if (slugs.length !== 4) {
+      lines.push(`FAIL works @ ${W}x${H}: expected 4 projects, found ${slugs.length}`);
+      failed++;
+    }
+    const grid = [];
+    for (let i = 0; i < slugs.length; i++) {
+      const row = [];
+      for (const part of PARTS) {
+        const url = new RegExp(`/project/${slugs[i]}(\\?|$)`);
+        const verdicts = [];
+        for (const how of ["arriving", "centred"]) {
+          if (i || part !== PARTS[0] || how !== "arriving") await home();
+          let at = null;
+          if (how === "arriving") {
+            const { y: goal, carousel } = await page.evaluate(worksScrollFor, { i, part });
+            let y = Math.max(0, goal - (carousel ? W : H));
+            for (; !at && y <= goal + H; y += 40) {
+              await page.evaluate((y) => window.scrollTo(0, y), y);
+              await page.waitForTimeout(50);
+              at = await page.evaluate(worksShown, { i, part });
+            }
+            if (!at) {
+              failed++;
+              lines.push(`  never shown: ${slugs[i]} ${part} @ ${W}x${H}, scrolling toward it`);
+              verdicts.push(false);
+              continue;
+            }
+          } else {
+            // Scroll there, then once more by what is left (the first scroll
+            // can start the pin's own layout settling)
+            for (let pass = 0; pass < 2; pass++) {
+              const { y } = await page.evaluate(worksScrollFor, { i, part });
+              await page.evaluate((y) => window.scrollTo(0, y), y);
+              await page.waitForTimeout(pass ? WORKS_SETTLE_MS : 400);
+            }
+            at = await page.evaluate(worksWhere, { i, part });
+          }
+          await realClick(page, at.x, at.y);
+          let ok = true;
+          try {
+            await page.waitForURL(url, { timeout: 6000 });
+          } catch {
+            ok = false;
+          }
+          if (!ok) {
+            failed++;
+            const log = await page.evaluate(() => window.__worksClick ?? []).catch(() => []);
+            lines.push(`  missed (${how}): ${slugs[i]} ${part} @ ${W}x${H} at (${Math.round(at.x)},${Math.round(at.y)}): ${log.join(", ") || "no events"}; url ${page.url()}`);
+          }
+          verdicts.push(ok);
+        }
+        row.push(verdicts.every(Boolean) ? "pass" : verdicts[0] ? "FAIL c" : verdicts[1] ? "FAIL a" : "FAIL");
+      }
+      grid.push([slugs[i], row]);
+    }
+    console.log(`works @ ${W}x${H}${" ".repeat(Math.max(1, 20 - `${W}x${H}`.length))}title   panel   case     (a: arriving click failed, c: centred)`);
+    for (const [slug, row] of grid) console.log(`  ${slug.padEnd(24)} ${row.map((c) => c.padEnd(7)).join(" ")}`);
+    await ctx.close();
+  }
+  for (const l of lines) console.log(l);
+  return failed;
 }
 
 let server = null;
@@ -210,31 +491,46 @@ await session(async () => {
     }
   }
   let failed = 0;
-  const pages = [
-    ...(HOME_ONLY ? [] : SLUGS.map((slug) => ({ tag: slug, path: `/project/${slug}?nopreload=1`, home: false }))),
-    ...(ONLY ? [] : [{ tag: "home", path: "/?nopreload=1&mode=wake", home: true }]),
-  ];
+  const pages = WORKS_ONLY
+    ? []
+    : [
+        ...(HOME_ONLY ? [] : SLUGS.map((slug) => ({ tag: slug, path: `/project/${slug}?nopreload=1`, home: false }))),
+        ...(ONLY ? [] : [{ tag: "home", path: "/?nopreload=1&mode=wake", home: true }]),
+      ];
   for (const { tag: pageTag, path, home } of pages) {
     for (const [W, H] of SIZES) {
       const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
       const page = await ctx.newPage();
-      await page.goto(`${BASE}${path}`, { waitUntil: "load" });
-      await page.evaluate(() => document.fonts.ready);
-      await page.waitForTimeout(home ? 3000 : 1200);
+      const open = async () => {
+        await page.goto(`${BASE}${path}`, { waitUntil: "load" });
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForTimeout(home ? 3000 : 1200);
+      };
+      await open();
       const height = await page.evaluate(() => document.documentElement.scrollHeight);
       const seen = new Map();
       const tried = new Set();
+      const passedAt = new Map();
       // Case studies: every half viewport. Home: HOME_STOPS positions, top to bottom
       const stops = home
         ? Array.from({ length: HOME_STOPS }, (_, i) => ((height - H) * i) / (HOME_STOPS - 1))
         : Array.from({ length: Math.floor(height / (H / 2)) + 1 }, (_, i) => (i * H) / 2);
       for (const y of stops) {
-        await page.evaluate((y) => (window.__lenis ? window.__lenis.scrollTo(y, { immediate: true }) : window.scrollTo(0, y)), y);
+        await page.evaluate((y) => window.scrollTo(0, y), y);
         // (the home page's pins and scrubbed reveals settle on the next frames)
         await page.waitForTimeout(home ? 500 : 60);
-        const res = await page.evaluate(inspect, { bleed: MEDIA_BLEED, bow: BOW, only: home ? "blocked" : "" });
-        res.keys.forEach((k) => tried.add(k));
-        for (const f of res.found) if (!seen.has(f)) seen.set(f, Math.round(y));
+        // Clipping is read at rest: the last click left the pointer on a
+        // control, its label mid-swap (one copy out through the clip, by
+        // design). Off everything, and the swap back (--dur-hover-out) done
+        if (!home) {
+          await page.mouse.move(W / 2, H - 2);
+          await page.mouse.move(W / 2, H - 1);
+          await page.waitForTimeout(300);
+        }
+        const found = home ? [] : await page.evaluate(inspect, { bleed: MEDIA_BLEED, bow: BOW });
+        const clicks = await clickEverything(page, passedAt, tried);
+        for (const f of [...found, ...clicks.fails]) if (!seen.has(f)) seen.set(f, Math.round(y));
+        if (clicks.left) await open();
       }
       const tag = `${pageTag} @ ${W}x${H}`;
       if (seen.size) {
@@ -242,12 +538,17 @@ await session(async () => {
         console.log(`FAIL ${tag}: ${seen.size}`);
         for (const [f, y] of seen) console.log(`  y=${y}  ${f}`);
       } else {
-        console.log(`ok   ${tag} (${tried.size} controls answered a click at their centre)`);
+        console.log(`ok   ${tag} (${tried.size} controls each took a real click: hover, press, release)`);
       }
       await ctx.close();
     }
   }
+  if (!ONLY) failed += await worksGrid(browser);
   server?.kill();
-  console.log(failed ? `case-study-text: ${failed} failure(s)` : "case-study-text: no media over text, no text clipped, every control answers (case studies and home)");
+  console.log(
+    failed
+      ? `case-study-text: ${failed} failure(s)`
+      : "case-study-text: no media over text, no text clipped, every control takes a real click, every Works project navigates"
+  );
   return failed ? 1 : 0;
 });
