@@ -82,6 +82,17 @@ CLI (67.0.0) is installed, but its login never completed on this machine
 study, mobile and desktop), DREAM and the game on the live URL, and the
 videos served from the CDN rather than inlined.
 
+**The build runs a browser, so Vercel needs `CASE_STUDY_CHECK=skip`.**
+`npm run build` is `posters.mjs && next build && verify/case-study-text.mjs
+--serve`: after building, it starts `next start` and drives Edge (or
+Playwright's Chromium) through every case study and the home page. Vercel's
+build image has neither, so without the variable the build fails at that
+step with "no browser to check with". Set `CASE_STUDY_CHECK=skip` in the
+Vercel project's environment variables (Production and Preview); the check
+then prints "skipped" and exits 0. Run it locally before deploying
+instead: `npm run build` on this machine, or `npm run test:case-study`
+against a running `next start -p 3100`.
+
 ## Open items
 
 - `logo-contrast.mjs` in DREAM sometimes catches a frame before the logo is
