@@ -28,8 +28,16 @@ import WorksChoreo from "@/components/works/WorksChoreo";
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
 
+/** An element's GSAP x in px (NaN, for one GSAP has never moved, reads 0). */
+const xOf = (el: Element) => Number.parseFloat(String(gsap.getProperty(el, "x"))) || 0;
+
 /** Horizontal pan only where there is room for it and motion is welcome. */
 const HORIZONTAL = "(min-width: 1024px) and (prefers-reduced-motion: no-preference)";
+/**
+ * A slide past the centre has left the screen by this share of the pan
+ * that brings the next one half in (scripts/verify/works-panels.mjs).
+ */
+const EXIT_BY = 0.85;
 
 /** Focus from the keyboard (Tab), not from a press; true where :focus-visible is unknown. */
 function matchesFocusVisible(el: Element) {
@@ -137,9 +145,50 @@ export default function Works() {
         // grows from SCALE.slideAway to 1 as it reaches the centre.
         pin.dataset.h = "";
         const distance = () => Math.max(0, track.scrollWidth - window.innerWidth);
+        // Leaving: past the centre a slide speeds away to the left (eased in,
+        // on top of the pan), so it has cleared the left edge before the
+        // next one is half in. On the rigid track alone it could not: with
+        // slides ~80vw wide, half-way between two both were on screen, the
+        // outgoing one cut by the edge. Driven by the pan itself (no
+        // trigger of its own: x on a trigger would move what it measures)
+        const slides = q(".work-slide");
+        const setX = slides.map((s) => gsap.quickSetter(s, "x", "px") as (v: number) => void);
+        const exit = { centred: [] as number[], span: 1, push: 0 };
+        const measure = () => {
+          const vw = window.innerWidth;
+          const t = track.getBoundingClientRect().left;
+          // Each slide's centre in the track, without its own exit offset
+          const at = slides.map((s) => {
+            const r = s.getBoundingClientRect();
+            return r.left + r.width / 2 - t - xOf(s);
+          });
+          const w = slides[0]?.offsetWidth ?? vw;
+          const pitch = at.length > 1 ? at[1] - at[0] : w;
+          // Past its centre by u px of pan, the next is half in at u = pitch - vw/2
+          exit.span = Math.max(1, EXIT_BY * (pitch - vw / 2));
+          // ... and by then its right edge, (vw + w)/2 - u from the left, must be 0
+          exit.push = Math.max(0, (vw + w) / 2 - exit.span);
+          exit.centred = at.map((c) => vw / 2 - c);
+        };
+        const exits = () => {
+          const x = xOf(track);
+          slides.forEach((_, i) => {
+            // The last one never leaves sideways: the pin lets go there
+            if (i === slides.length - 1) return;
+            const k = gsap.utils.clamp(0, 1, (exit.centred[i] - x) / exit.span);
+            setX[i](-exit.push * k * k);
+          });
+        };
+        const remeasure = () => {
+          measure();
+          exits();
+        };
+        ScrollTrigger.addEventListener("refresh", remeasure);
+
         const pan = gsap.to(track, {
           x: () => -distance(),
           ease: EASE.linear,
+          onUpdate: exits,
           scrollTrigger: {
             trigger: pin,
             pin: true,
@@ -187,7 +236,8 @@ export default function Works() {
           if (!slide || !st) return;
           const s = slide.getBoundingClientRect();
           const t = track.getBoundingClientRect();
-          const centred = s.left - t.left + s.width / 2 - window.innerWidth / 2;
+          // (without its exit offset: where it sits on the track)
+          const centred = s.left - t.left - xOf(slide) + s.width / 2 - window.innerWidth / 2;
           const p = gsap.utils.clamp(0, 1, centred / Math.max(1, distance()));
           const y = st.start + p * (st.end - st.start);
           const lenis = getLenis();
@@ -196,9 +246,12 @@ export default function Works() {
         };
         track.addEventListener("focusin", onFocus);
         pin.addEventListener("scroll", keepPinStill);
+        remeasure();
         return () => {
           track.removeEventListener("focusin", onFocus);
           pin.removeEventListener("scroll", keepPinStill);
+          ScrollTrigger.removeEventListener("refresh", remeasure);
+          slides.forEach((_, i) => setX[i](0));
           delete pin.dataset.h;
         };
       });

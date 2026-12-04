@@ -2,19 +2,23 @@
  * The page tone around Works (WAKE only): paper through the list, deep
  * navy as the crystal re-forms at its end, a warm gradient for Contact.
  * One number, t, says where: 0 paper, 1 navy, 2 warm. Colours are mixed
- * in OKLCH (perceptual lightness, so the move reads even, and no grey
- * dip between hues), then the ink, muted ink, faint ink, rules and the
+ * in OKLCH (perceptual lightness, so the move reads even), except that
+ * navy -> warm, whose hue path runs through rose, passes through grey
+ * instead (mixAvoidingRose); then the ink, muted ink, faint ink, rules and the
  * raised surface are derived from the background so contrast holds at
  * every t:
  *
  *   ink    the darker or the lighter ink, whichever has the higher
- *          contrast against the background (both ends of the gradient).
- *          It switches outright where the two are equal: a fade between
- *          them would pass through grey on a grey background. Right there
- *          neither ink reaches 4.5:1 (~3.7:1 at worst, over a few frames
- *          of scroll): no colour can, on a mid-tone background
+ *          contrast against the background (both ends of the gradient),
+ *          and never under 4.5:1: on a mid-tone background the site's own
+ *          inks reach only ~3.7:1, so there the ink deepens toward black
+ *          (or lifts toward white) just as far as it must. Black holds
+ *          4.5:1 on any background of luminance >= 0.175, white on any
+ *          <= 0.183, so one of them always can. It switches outright, at
+ *          a background both can hold, never as a fade: halfway through a
+ *          fade the text is grey on a grey background
  *   muted  ink mixed toward the background as far as it can go and stay
- *          at 4.5:1 (body text) against both ends
+ *          at 4.5:1 (body text) against both ends (at the switch, the ink)
  *   faint  the same, at 3:1 (large or decorative text)
  *   rules  the ink at 10% / 25%, as globals.css has them
  *
@@ -89,6 +93,33 @@ export function mixOklch(a: Oklch, b: Oklch, k: number): Oklch {
   return { l: a.l + (b.l - a.l) * k, c: a.c + (b.c - a.c) * k, h: (ha + dh * k + 360) % 360 };
 }
 
+/**
+ * The rose band (OKLCH hue, degrees, through 0): pinks and roses. Navy
+ * (262) to the warm stops (78, 52) the short way round runs 262 -> 360 ->
+ * 78, straight through it; the long way (via cyan and green, 184 deg) is
+ * no shorter and no better. A blend between hues that would pass through
+ * it with any colour left goes through grey instead (mixAvoidingRose).
+ */
+export const ROSE = { from: 300, to: 30 } as const;
+export const inRose = (h: number) => h >= ROSE.from || h <= ROSE.to;
+
+/**
+ * mixOklch, unless the short hue path crosses the rose band: then the
+ * chroma drops to zero at the halfway mark (the hue changes there, where
+ * it cannot be seen) and comes back on the other hue. Lightness moves
+ * evenly either way.
+ */
+export function mixAvoidingRose(a: Oklch, b: Oklch, k: number): Oklch {
+  let dh = b.h - a.h;
+  if (dh > 180) dh -= 360;
+  if (dh < -180) dh += 360;
+  let crosses = false;
+  for (let i = 1; i < 32 && !crosses; i++) crosses = inRose((a.h + (dh * i) / 32 + 360) % 360);
+  if (!crosses) return mixOklch(a, b, k);
+  const l = a.l + (b.l - a.l) * k;
+  return k < 0.5 ? { l, c: a.c * (1 - 2 * k), h: a.h } : { l, c: b.c * (2 * k - 1), h: b.h };
+}
+
 /** WCAG relative luminance and contrast ratio. */
 export function luminance(rgb: Rgb): number {
   const [r, g, b] = rgb.map(toLinear);
@@ -110,6 +141,16 @@ export const TONE = {
   inkLight: "#f2efe9",
 } as const;
 
+/**
+ * Where (0..1 along navy -> warm) the warm gradient starts to open: past
+ * the dark ink's switch, which falls near 0.5.
+ */
+const GRADIENT_FROM = 0.62;
+const smooth01 = (x: number) => {
+  const c = Math.min(1, Math.max(0, x));
+  return c * c * (3 - 2 * c);
+};
+
 /** Body text and large text minimums (WCAG AA). */
 export const MIN_CONTRAST = { body: 4.5, large: 3 } as const;
 
@@ -127,6 +168,25 @@ export interface ToneColours {
   check: { ink: number; muted: number; faint: number };
 }
 
+/**
+ * The ink, or if it falls under `min` against any background, the least
+ * mix of it toward `extreme` (black or white) that holds `min`; null if
+ * not even the extreme can.
+ */
+function held(ink: Rgb, extreme: Rgb, bgs: Rgb[], min: number): Rgb | null {
+  if (minContrast(ink, bgs) >= min) return ink;
+  if (minContrast(extreme, bgs) < min) return null;
+  const at = (k: number) => ink.map((v, i) => v + (extreme[i] - v) * k) as Rgb;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 20; i++) {
+    const k = (lo + hi) / 2;
+    if (minContrast(at(k), bgs) >= min) hi = k;
+    else lo = k;
+  }
+  return at(hi);
+}
+
 /** Ink mixed toward bg as far as it stays at `min` against every background. */
 function softened(ink: Rgb, bgs: Rgb[], min: number): Rgb {
   const inkL = rgbToOklch(ink);
@@ -142,17 +202,33 @@ function softened(ink: Rgb, bgs: Rgb[], min: number): Rgb {
   return oklchToRgb(mixOklch(inkL, bgL, lo));
 }
 
-const minContrast = (c: Rgb, bgs: Rgb[]) => Math.min(...bgs.map((bg) => contrast(c, bg)));
+function minContrast(c: Rgb, bgs: Rgb[]) {
+  return Math.min(...bgs.map((bg) => contrast(c, bg)));
+}
+/** Margin over a minimum, so it survives rounding to hex. */
+const MARGIN = 0.05;
 
 /** Every colour the page needs at tone t (0 paper, 1 navy, 2 warm). */
 export function toneAt(t: number): ToneColours {
   const k = Math.min(2, Math.max(0, t));
-  const top = k <= 1 ? mixOklch(TONE.paper, TONE.navy, k) : mixOklch(TONE.navy, TONE.warmTop, k - 1);
-  const bottom = k <= 1 ? top : mixOklch(TONE.navy, TONE.warmBottom, k - 1);
-  const bgs = [oklchToRgb(top), oklchToRgb(bottom)];
+  const top = k <= 1 ? mixOklch(TONE.paper, TONE.navy, k) : mixAvoidingRose(TONE.navy, TONE.warmTop, k - 1);
+  // The warm gradient opens (bottom away from top) only once the ink has
+  // switched back to dark: at the switch, a top and bottom of different
+  // lightness could each need a different ink
+  const split = k <= 1 ? 0 : smooth01((k - 1 - GRADIENT_FROM) / (1 - GRADIENT_FROM));
+  const bottom = split <= 0 ? top : mixOklch(top, mixAvoidingRose(TONE.navy, TONE.warmBottom, k - 1), split);
+  // Everything is derived from, and checked against, the colours as served (hex)
+  const served = (c: Rgb) => hexToRgb(rgbToHex(c));
+  const bgs = [oklchToRgb(top), oklchToRgb(bottom)].map(served);
   const dark = hexToRgb(TONE.inkDark);
   const light = hexToRgb(TONE.inkLight);
-  const ink = minContrast(dark, bgs) >= minContrast(light, bgs) ? dark : light;
+  // The better of the site's two inks, held at body contrast; the other
+  // where the better one cannot be held (both bgs must agree)
+  const min = MIN_CONTRAST.body + MARGIN;
+  const darkHeld = held(dark, [0, 0, 0], bgs, min);
+  const lightHeld = held(light, [1, 1, 1], bgs, min);
+  const prefersDark = minContrast(dark, bgs) >= minContrast(light, bgs);
+  const ink = (prefersDark ? darkHeld ?? lightHeld : lightHeld ?? darkHeld) ?? (prefersDark ? dark : light);
   const muted = softened(ink, bgs, MIN_CONTRAST.body);
   const faint = softened(ink, bgs, MIN_CONTRAST.large);
   const [r, g, b] = ink.map((v) => Math.round(v * 255));
@@ -166,6 +242,10 @@ export function toneAt(t: number): ToneColours {
     rule: `rgba(${r}, ${g}, ${b}, 0.1)`,
     ruleHover: `rgba(${r}, ${g}, ${b}, 0.25)`,
     surfaceEl: rgbToHex(el),
-    check: { ink: minContrast(ink, bgs), muted: minContrast(muted, bgs), faint: minContrast(faint, bgs) },
+    check: {
+      ink: minContrast(served(ink), bgs),
+      muted: minContrast(served(muted), bgs),
+      faint: minContrast(served(faint), bgs),
+    },
   };
 }

@@ -69,6 +69,8 @@ export default function WorksChoreo() {
     const reduced = prefersReducedMotion();
     let t = 0;
     let painted = "";
+    /** DREAM's surface, read once per mode change (it is not toned). */
+    let surface = { mode: "", hex: "" };
     let last = performance.now();
 
     const clear = () => {
@@ -105,12 +107,27 @@ export default function WorksChoreo() {
         t = navy + warm;
       }
 
+      // What the glass refracts: the tone in WAKE, the plain surface in DREAM
+      const mode = useThemeStore.getState().mode;
+      const c = toneAt(t);
+      if (mode === "wake") {
+        st.bgTop = c.top;
+        st.bgBottom = c.bottom;
+      } else {
+        if (surface.mode !== mode) {
+          // (the toned values off <html> first: this is the theme's own)
+          if (painted) clear();
+          const css = getComputedStyle(html).getPropertyValue("--t-surface").trim();
+          surface = { mode, hex: /^#[0-9a-f]{6}$/i.test(css) ? css : "#07062b" };
+        }
+        st.bgTop = st.bgBottom = surface.hex;
+      }
+
       // WAKE only, and only once Works has begun to arrive
-      if (useThemeStore.getState().mode !== "wake" || st.takeover <= 0) {
+      if (mode !== "wake" || st.takeover <= 0) {
         if (painted) clear();
         return;
       }
-      const c = toneAt(t);
       const key = `${c.top}${c.bottom}${c.ink}${st.takeover.toFixed(3)}`;
       if (key === painted) return;
       painted = key;
