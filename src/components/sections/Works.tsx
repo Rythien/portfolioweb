@@ -150,10 +150,15 @@ export default function Works() {
         // next one is half in. On the rigid track alone it could not: with
         // slides ~80vw wide, half-way between two both were on screen, the
         // outgoing one cut by the edge. Driven by the pan itself (no
-        // trigger of its own: x on a trigger would move what it measures)
+        // trigger of its own: x on a trigger would move what it measures).
+        // It also fades as it goes, gone before its left edge is within a
+        // third of its resting margin of the screen's: a slide cut by the
+        // left edge, beside the next, is never seen (verify/works-panels).
+        // Faded under half, it takes no pointer; keyboard focus still
+        // reaches it, and focusing it centres it (onFocus), opaque again
         const slides = q(".work-slide");
         const setX = slides.map((s) => gsap.quickSetter(s, "x", "px") as (v: number) => void);
-        const exit = { centred: [] as number[], span: 1, push: 0 };
+        const exit = { centred: [] as number[], span: 1, push: 0, margin: 0 };
         const measure = () => {
           const vw = window.innerWidth;
           const t = track.getBoundingClientRect().left;
@@ -169,14 +174,25 @@ export default function Works() {
           // ... and by then its right edge, (vw + w)/2 - u from the left, must be 0
           exit.push = Math.max(0, (vw + w) / 2 - exit.span);
           exit.centred = at.map((c) => vw / 2 - c);
+          // A centred slide's distance from the left edge
+          exit.margin = Math.max(0, (vw - w) / 2);
         };
         const exits = () => {
           const x = xOf(track);
           slides.forEach((_, i) => {
             // The last one never leaves sideways: the pin lets go there
             if (i === slides.length - 1) return;
-            const k = gsap.utils.clamp(0, 1, (exit.centred[i] - x) / exit.span);
-            setX[i](-exit.push * k * k);
+            const u = exit.centred[i] - x;
+            const k = gsap.utils.clamp(0, 1, u / exit.span);
+            const shift = exit.push * k * k;
+            setX[i](-shift);
+            // Its left edge now, and where it must be gone by
+            const left = exit.margin - Math.max(0, u) - shift;
+            const gone = exit.margin / 3;
+            const a = u <= 0 ? 1 : gsap.utils.clamp(0, 1, (left - gone) / Math.max(48, exit.margin - gone));
+            const el = slides[i] as HTMLElement;
+            el.style.opacity = a >= 1 ? "" : String(a);
+            el.style.pointerEvents = a < 0.5 ? "none" : "";
           });
         };
         const remeasure = () => {
@@ -251,7 +267,11 @@ export default function Works() {
           track.removeEventListener("focusin", onFocus);
           pin.removeEventListener("scroll", keepPinStill);
           ScrollTrigger.removeEventListener("refresh", remeasure);
-          slides.forEach((_, i) => setX[i](0));
+          slides.forEach((s, i) => {
+            setX[i](0);
+            (s as HTMLElement).style.opacity = "";
+            (s as HTMLElement).style.pointerEvents = "";
+          });
           delete pin.dataset.h;
         };
       });
