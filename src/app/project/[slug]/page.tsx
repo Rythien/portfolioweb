@@ -536,10 +536,13 @@ export default async function ProjectDetailPage({
             </div>
           </div>
 
-          {/* NEXT PROJECT: its name at display size, its first image
-              curling up over the name as it scrolls into place; the whole
-              block is the link (the last project's next is the first) */}
-          <section aria-labelledby="next-project" className={`pt-[6svh] pb-[16svh] ${PAD}`}>
+          {/* NEXT PROJECT: its name at display size, its first image below
+              it (never over it: the name is read at rest), curling up into
+              place as it scrolls in; the whole block is the link (the last
+              project's next is the first). Top padding and scroll margin are
+              the header (h-20, 80px) + 48px, so the name never starts under
+              the header, landed on or scrolled to */}
+          <section aria-labelledby="next-project" className={`scroll-mt-32 pt-32 pb-[16svh] ${PAD}`}>
             <Link href={`/project/${nextProject.slug}`} className="group block">
               <span className="block font-mono text-label text-ink-muted mb-4">
                 Next project · {String(((currentIndex + 1) % projects.length) + 1).padStart(2, "0")} →
@@ -554,7 +557,7 @@ export default async function ProjectDetailPage({
                   sizes={NEXT_SIZES}
                   order={order++}
                   entry="curl"
-                  className="lg:w-[60%] mx-auto -mt-[4svh] lg:-mt-[8svh]"
+                  className="lg:w-[60%] mx-auto mt-[10svh]"
                 />
               )}
             </Link>
