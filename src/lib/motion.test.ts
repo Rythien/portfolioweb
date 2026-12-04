@@ -140,7 +140,8 @@ const EXEMPT: Record<string, string> = {
 
 const RULES: [RegExp, string][] = [
   [/\b(duration|delay|repeatDelay|scrub)\s*:\s*-?\d/, "literal duration / delay / scrub"],
-  [/\bstagger\s*:\s*\d/, "literal stagger"],
+  // (stagger: 0 is no stagger, siblings moving as one: not a timing value)
+  [/\bstagger\s*:\s*(?!0(?![.\d]))\d/, "literal stagger"],
   [/\b(ease|easing)\s*:\s*["'`]/, "literal ease string"],
   [/["'`](power[1-4]|expo|sine|circ|back|elastic|bounce|quad|cubic|quart|quint)\.(in|out|inOut)\b/, "GSAP ease name"],
   [/cubic-bezier\(\s*\d/, "literal cubic-bezier"],
