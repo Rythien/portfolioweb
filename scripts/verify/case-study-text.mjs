@@ -277,9 +277,16 @@ function listControls() {
   window.__clkN ??= 0;
   const out = [];
   // Every control in the document (header, main, footer, fixed chrome)
+  // Seen at under half opacity through its ancestors (a Works slide fading
+  // out as it leaves, which then takes no pointer): not a click target
+  const faded = (el) => {
+    let o = 1;
+    for (let e = el; e; e = e.parentElement) o *= Number(getComputedStyle(e).opacity);
+    return o < 0.5;
+  };
   for (const el of document.querySelectorAll("a[href], button, input, select, textarea, summary, video[controls]")) {
     // inert (a suspended page under the game) is not meant to be clicked
-    if (!shown(el) || el.closest("[inert]")) continue;
+    if (!shown(el) || el.closest("[inert]") || faded(el)) continue;
     const r = el.getBoundingClientRect();
     // Visually hidden until focused (the skip link: .sr-only, 1 px): not a click target
     if (r.width <= 1 || r.height <= 1 || el.matches(".sr-only")) continue;
