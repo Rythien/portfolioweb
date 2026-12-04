@@ -527,8 +527,14 @@ export default function VoidGame({ rootRef, active, open, onWake }: VoidProps) {
           role="dialog"
           aria-labelledby="void-end-title"
           aria-describedby="void-end-detail"
-          className="absolute inset-0 grid place-items-center transition-opacity duration-300 ease-out motion-reduce:transition-none"
-          style={{ opacity: cardOn ? 1 : 0, pointerEvents: cardOn ? "auto" : "none" }}
+          className="absolute inset-0 grid place-items-center transition-opacity motion-reduce:transition-none"
+          // Timing from the motion tokens (globals.css), not literals: test:motion
+          style={{
+            opacity: cardOn ? 1 : 0,
+            pointerEvents: cardOn ? "auto" : "none",
+            transitionDuration: "var(--dur-response)",
+            transitionTimingFunction: "var(--ease-entrance)",
+          }}
         >
           <div className="flex flex-col items-center gap-5 text-center">
             <h2 id="void-end-title" className="font-mono text-[clamp(1.75rem,3.2vw,2.75rem)] uppercase tracking-[0.3em] text-white">
