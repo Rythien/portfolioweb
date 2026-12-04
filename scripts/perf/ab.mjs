@@ -1,17 +1,16 @@
 #!/usr/bin/env node
-// Interleaved A/B frame rate: awake hero and the Archive, per build.
+// Interleaved A/B frame rate: the awake hero, per build.
 // Firefox headless (software WebGL: compare builds, not absolute GPU
 // numbers). Each run gets a fresh context: 1440x900 at DPR 2 (so the
 // DPR caps apply), same URL, same waits. Rounds interleave the builds so
 // machine load hits all of them alike. Reports, per scene, the run with
 // the lowest median frame time (best of N).
-//   node scripts/perf/ab.mjs <label=url> [label=url ...] [--rounds=3] [--no-archive=label,...]
+//   node scripts/perf/ab.mjs <label=url> [label=url ...] [--rounds=3]
 import { firefox } from "playwright";
 import { launch, session } from "../_browser.mjs";
 
 const args = process.argv.slice(2);
 const rounds = Number(args.find((a) => a.startsWith("--rounds="))?.split("=")[1] ?? 3);
-const noArchive = (args.find((a) => a.startsWith("--no-archive="))?.split("=")[1] ?? "").split(",");
 const builds = args.filter((a) => !a.startsWith("--")).map((a) => {
   const [label, url] = a.split("=");
   return { label, url };
@@ -19,8 +18,6 @@ const builds = args.filter((a) => !a.startsWith("--")).map((a) => {
 
 const SCENES = [
   { name: "hero", q: "/?nopreload=1&noarchive=1&mode=wake", ready: null, wait: 10000, canvas: ".fixed.inset-0.z-0.pointer-events-none canvas" },
-  { name: "archive-spawn", q: "/?nopreload=1&mode=dream", ready: "archive", wait: 4000, canvas: ".archive-canvas canvas" },
-  { name: "archive-seal0", q: "/?nopreload=1&mode=dream&archiveat=0", ready: "archive", wait: 4000, canvas: ".archive-canvas canvas" },
 ];
 
 // Each frame ends with a 1x1 readPixels on the scene's own WebGL context:
@@ -51,14 +48,12 @@ await session(async () => {
   for (let r = 0; r < rounds; r++) {
     for (const scene of SCENES) {
       for (const b of builds) {
-        if (scene.ready === "archive" && noArchive.includes(b.label)) continue;
         const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
         const page = await ctx.newPage();
         // Same saved state for every run: no Archive progress, hint seen
         await page.goto(`${b.url}/?nopreload=1&noarchive=1`, { waitUntil: "domcontentloaded" });
         await page.evaluate(() => localStorage.setItem("archive-progress-v1", JSON.stringify({ freed: [], recovered: [], hintSeen: true })));
         await page.goto(b.url + scene.q, { waitUntil: "domcontentloaded" });
-        if (scene.ready === "archive") await page.waitForFunction(() => (window.__archiveFrames ?? 0) > 30, null, { timeout: 60000 });
         await page.waitForTimeout(scene.wait);
         const m = await rate(page, scene.canvas);
         const dpr = await page.evaluate((sel) => {

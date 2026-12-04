@@ -716,10 +716,8 @@ export function guardScene(scene: THREE.Scene, gl: THREE.WebGLRenderer, opts: Gu
         return m;
       });
       // Test hook: the crystal (glass, stand-in or real) first drew
-      if (!skip && mats.some((m) => m.userData.warmAlpha)) {
-        const tw = window as unknown as { __crystalDrawnAt?: number; __archiveGlassDrawnAt?: number };
-        if (opts.phase === "page") tw.__crystalDrawnAt ??= performance.now();
-        else tw.__archiveGlassDrawnAt ??= performance.now();
+      if (!skip && opts.phase === "page" && mats.some((m) => m.userData.warmAlpha)) {
+        (window as unknown as { __crystalDrawnAt?: number }).__crystalDrawnAt ??= performance.now();
       }
       if (skip) {
         o.visible = false;

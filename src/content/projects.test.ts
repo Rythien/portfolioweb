@@ -1,11 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { projects, archiveProjects, projectCounter } from "./projects.ts";
-import { SEALS } from "../components/archive/layout.ts";
+import { ROOMS } from "../components/void/engine.ts";
 
-test("THE ARCHIVE holds exactly one project per seal", () => {
-  assert.equal(archiveProjects.length, SEALS.length, "a project beyond the seals must say archive: false");
-  for (const s of SEALS) assert.ok(archiveProjects[s.project], `seal ${s.project} has a project`);
+// THE VOID frees archiveProjects[i] at room i's seal (VoidGame SEAL_PROJECTS)
+test("THE VOID holds exactly one project per room", () => {
+  assert.equal(archiveProjects.length, ROOMS.length, "a project beyond the rooms must say archive: false");
+  ROOMS.forEach((_, i) => assert.ok(archiveProjects[i], `room ${i} has a project`));
 });
 
 test("the Works counter is counted from the list", () => {

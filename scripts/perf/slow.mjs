@@ -12,9 +12,8 @@
 //   hero         WAKE load. Visible = the headline drawn with its real
 //                program AND the composite on screen; crystal = the glass
 //                first drawn (stand-in or real). Target: visible < 3 s.
-//   dream-load   Straight into DREAM. Void = the Archive's first frame
-//                (target < 1 s); Archive = its seal glass first drawn
-//                (target < 5 s).
+//   dream-load   Straight into DREAM: frames and the longest block over
+//                the first 10 s from load.
 //   dream-click  WAKE load, DREAM clicked 1 s after DOMContentLoaded.
 //                Flood start latency (target < 400 ms).
 // Every scenario: frame times over 10 s (p50/p95/p99, longest) and the
@@ -103,13 +102,11 @@ await session(async () => {
       await p.goto(`${BASE}/?nopreload=1&mode=dream`, { waitUntil: "domcontentloaded" });
       await p.waitForTimeout(10000);
       const w = await p.evaluate(() => ({
-        void: window.__archiveFirstFrameAt, glass: window.__archiveGlassDrawnAt, frames: window.__frames, beats: window.__beats, profile: window.__gfxProfile?.profile,
+        frames: window.__frames, beats: window.__beats, profile: window.__gfxProfile?.profile,
       }));
-      const voidAt = w.void ?? Infinity;
       results.push({
         scenario: "dream-load", profile: w.profile,
-        voidMs: Math.round(voidAt), archiveMs: Math.round(w.glass ?? Infinity),
-        frames: stats(w.frames, 0, 10000), longestBlockAfterVoid: longestAfter(w.frames, voidAt, 10000), block: blockAfter(w.beats, voidAt, 10000),
+        frames: stats(w.frames, 0, 10000), longestBlockAfterLoad: longestAfter(w.frames, 0, 10000), block: blockAfter(w.beats, 0, 10000),
       });
       await ctx.close();
     }
@@ -126,7 +123,7 @@ await session(async () => {
       await btn.waitFor({ timeout: 20000 });
       const clickAt = await btn.evaluate((el) => { const t = performance.now(); el.click(); return t; });
       await p.waitForTimeout(10000);
-      const w = await p.evaluate(() => ({ flood: window.__floodStartedAt, void: window.__archiveFirstFrameAt, frames: window.__frames, beats: window.__beats, profile: window.__gfxProfile?.profile }));
+      const w = await p.evaluate(() => ({ flood: window.__floodStartedAt, frames: window.__frames, beats: window.__beats, profile: window.__gfxProfile?.profile }));
       results.push({
         scenario: "dream-click", profile: w.profile,
         clickAtMs: Math.round(clickAt), floodLatencyMs: w.flood ? Math.round(w.flood - clickAt) : null,
@@ -141,7 +138,7 @@ await session(async () => {
     const head = `${r.scenario.padEnd(12)} [${r.profile}]`;
     const fs = f.n ? `frames p50 ${f.p50} p95 ${f.p95} p99 ${f.p99} max ${f.max} ms` : "no frames";
     if (r.scenario === "hero") console.log(`${head} visible ${r.visibleMs} ms, crystal ${r.crystalMs} ms | ${fs} | longest frame after visible ${r.longestBlockAfterVisible.ms} ms | main-thread block ${r.block.ms} ms @${r.block.at}`);
-    if (r.scenario === "dream-load") console.log(`${head} void ${r.voidMs} ms, archive ${r.archiveMs} ms | ${fs} | longest frame after void ${r.longestBlockAfterVoid.ms} ms | main-thread block ${r.block.ms} ms @${r.block.at}`);
+    if (r.scenario === "dream-load") console.log(`${head} ${fs} | longest frame after load ${r.longestBlockAfterLoad.ms} ms | main-thread block ${r.block.ms} ms @${r.block.at}`);
     if (r.scenario === "dream-click") console.log(`${head} clicked @${r.clickAtMs}, flood +${r.floodLatencyMs} ms | ${fs} | longest frame after click ${r.longestBlockAfterClick.ms} ms | main-thread block ${r.block.ms} ms @${r.block.at}`);
   }
 });

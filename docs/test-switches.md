@@ -10,9 +10,8 @@ changes their own view.
 | --- | --- | --- | --- |
 | `nopreload=1` | `common/Preloader.tsx` | Skips the preloader. | almost every script |
 | `mode=wake\|dream` | `store/useThemeStore.ts` | Starts in that mode. In DREAM the game (THE VOID) opens at once. | most scripts |
-| `noarchive=1` | `archive/ArchiveSlot.tsx` | Keeps the DREAM page visible instead of opening the game (DREAM hero and finish shots, logo tests). | `shot/crystal`, `shot/hero-logos`, `verify/logo-contrast`, `verify/glass-tone`, `verify/freeing`, `verify/ending`, `perf/*` |
+| `noarchive=1` | `archive/ArchiveSlot.tsx` | Keeps the DREAM page visible instead of opening the game (DREAM hero and finish shots, logo tests). | `shot/crystal`, `shot/hero-logos`, `verify/logo-contrast`, `verify/glass-tone`, `perf/*` |
 | `warp=off` | `case-study/warp/WarpStage.tsx` | Case studies keep their plain `<img>` and `<video>` (the reduced-motion / no-WebGL fallback) instead of the bending WebGL planes. | `shot/warp-capture` |
-| `dream=archive` | `archive/ArchiveSlot.tsx` | TEMPORARY (2026-11-26 to 2026-12-03): opens the retired 3D Archive instead of THE VOID. Every Archive switch below needs it. (`dream=void`, the old opt-in, is now a no-op.) | none yet: Archive scripts predate it |
 
 ## THE VOID
 
@@ -33,20 +32,6 @@ The game exposes `window.__void` (world, frame and work logs, the logical
 | `crystallogo=0` | `crystal/GlassCrystal.tsx` | Hides the hero logo, to sample the bare glass. | `verify/glass-tone` |
 | `crystallogo=matte` | `crystal/GlassCrystal.tsx` | Paints the logo and its contour flat magenta, so a test can find the logo's exact refracted silhouette. | `verify/logo-contrast` |
 
-## Archive (retired; only with `dream=archive`)
-
-| Switch | Read in | Effect | Used by |
-| --- | --- | --- | --- |
-| `archiveat=<i>` | `archive/ArchiveScene.tsx` | Parks the camera in front of seal `i`. | `shot/archive`, `perf/*` |
-| `archiveaim=<i>` | `archive/ArchiveScene.tsx` | Parks the camera facing seal `i`'s lit facet. | `verify/freeing` |
-| `archivecharge=<n>` | `archive/Play.tsx` | Starts with `n` charges (3 = pulse ready). | `verify/freeing` |
-| `archivefreeze=1` | `archive/Seal.tsx` | Stops the seals and their orbiting shards moving. | `verify/freeing` |
-
-The Archive also exposes `window` hooks for scripts: `__archiveAim(i)`,
-`__archiveRecharge()`, `__archiveHits`, `__archiveFrames`, `__archiveInfo()`
-(draw calls, triangles and programs per frame), `__archiveFlight`, and
-`__archiveWarmMs` / `__archiveWarmBlockMs`.
-
 ## Stutter tooling
 
 `scripts/perf/jank.mjs` (against `next build && next start -p 3100`)
@@ -60,12 +45,6 @@ Hooks it reads:
 
 - `window.__programs.page()` / `.archive()` (`scene/programHook.ts`): every
   program each renderer has built, by three's cache key.
-- `window.__archiveWarmLog` (`archive/Archive.tsx`): per warm-up step, the
-  drawable, its compile time and how long its links took.
-- `window.__archiveWarmMs`: set once the Archive warm-up has built (and,
-  outside a transition, linked) every program. Scripts that play the
-  Archive wait for it: until then a queued link can stall a frame between
-  two actions.
 
 ## Shader warm-up and slow renderers
 
@@ -74,16 +53,16 @@ Hooks it reads:
 
 | Switch | Effect |
 | --- | --- |
-| `gfx=full\|reduced` | Forces the graphics profile instead of probing (reduced: hero glass backdrop 512 and 4 samples, Archive DPR 1, no Archive pre-warm). The choice is kept for the session (sessionStorage `gfx-profile-v1`) and logged as `[gfx] profile: ...`. |
+| `gfx=full\|reduced` | Forces the graphics profile instead of probing (reduced: hero glass backdrop 512 and 4 samples). The choice is kept for the session (sessionStorage `gfx-profile-v1`) and logged as `[gfx] profile: ...`. |
 | `warmdebug=1` | `window.__warmDebug` lists any guarded render that still built or first-used an unlinked program (empty = no draw blocked on a link); `window.__costs` times the procedural builds (`scene/costs.ts`). |
 
 Hooks: `__gfxProfile` (profile, probe ms, renderer), `__warm()` (queue,
 in-flight program, dropped pre-warm, slow issues), and the timestamps
 `scripts/perf/slow.mjs` reads: `__screenDrawnAt` (composite on screen),
 `__heroDrawnAt` (headline drawn with its real program),
-`__crystalDrawnAt` / `__archiveGlassDrawnAt` (glass first drawn, stand-in
-or real; the intact hero glass has its own stand-in, so for it this is the
-real glass), `__archiveFirstFrameAt` (the void), `__floodStartedAt`,
+`__crystalDrawnAt` (glass first drawn, stand-in or real; the intact hero
+glass has its own stand-in, so for it this is the real glass),
+`__floodStartedAt`,
 `__marqueeSyncedAt` (troika laid the headline out).
 
 Hero arrival (`scripts/perf/arrival.mjs [base] [--software] [--runs=3]`

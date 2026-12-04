@@ -2,13 +2,13 @@
 // Stutter, not fps: rAF frame intervals over 20 s per scenario, with
 // p50 / p95 / p99 and the count of frames over 32 ms (two missed vsyncs).
 // Every long frame is logged with when it happened and what was going on
-// (scroll position, mode, Archive open), so spikes can be traced.
+// (scroll position, mode), so spikes can be traced.
 //
 // Scenarios: hero at rest; hero while wheel-scrolling the whole page (as a
-// visitor: their first mouse move starts the Archive warm-up, which then
+// visitor: their first mouse move starts the game's warm-up, which then
 // runs during the scroll); the WAKE -> DREAM transition once that warm-up
-// is done, and cold (clicked before any other interaction); Archive at
-// spawn. hero-scroll-noarchive is the scroll with the Archive disabled.
+// is done, and cold (clicked before any other interaction).
+// hero-scroll-noarchive is the scroll with the game never mounted.
 // Run against a production build: `next build && next start -p 3100`.
 // --gl also times the WebGL calls that can block the main thread (program
 // link and status queries, shader compile, texture and buffer uploads) and
@@ -160,11 +160,12 @@ const SCENARIOS = [
     url: "/?nopreload=1&mode=wake",
     settle: 2000,
     // A visitor who has been on the page: an interaction, then the
-    // Archive's warm-up allowed to finish before the click
+    // game's warm-up (ArchiveSlot: idle, after the hero settles) given
+    // time to finish before the click
     async before(page) {
       await page.mouse.move(400, 300);
       await page.mouse.move(700, 500);
-      await page.waitForFunction(() => window.__archiveWarmMs !== undefined, null, { timeout: 120000 });
+      await page.waitForTimeout(6000);
       await page.waitForTimeout(1000);
     },
     async run(page) {
@@ -181,13 +182,6 @@ const SCENARIOS = [
       await page.waitForTimeout(WINDOW_MS);
     },
   },
-  {
-    name: "archive-spawn",
-    url: "/?nopreload=1&mode=dream",
-    settle: 5000,
-    ready: true,
-    async run(page) { await page.waitForTimeout(WINDOW_MS); },
-  },
 ];
 
 const pct = (a, p) => a[Math.min(a.length - 1, Math.floor(p * a.length))];
@@ -203,7 +197,6 @@ await session(async () => {
     await page.goto(`${BASE}/?nopreload=1&noarchive=1`, { waitUntil: "domcontentloaded" });
     await page.evaluate(() => localStorage.setItem("archive-progress-v1", JSON.stringify({ freed: [], recovered: [], hintSeen: true })));
     await page.goto(BASE + sc.url, { waitUntil: "load" });
-    if (sc.ready) await page.waitForFunction(() => (window.__archiveFrames ?? 0) > 30, null, { timeout: 60000 });
     await page.waitForTimeout(sc.settle);
     if (sc.before) await sc.before(page);
     const progBefore = progTrace ? await programKeys(page) : null;

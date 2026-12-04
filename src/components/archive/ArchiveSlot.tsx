@@ -7,24 +7,13 @@ import { useArchiveProgress } from "@/store/useArchiveProgress";
 import { getProjectBySlug } from "@/content/projects";
 import { useThemeStore } from "@/store/useThemeStore";
 import { useArchiveStore } from "@/store/useArchiveStore";
-import { getGfxProfile, whenSettled } from "@/components/scene/warm";
+import { whenSettled } from "@/components/scene/warm";
 import { crystalEvents } from "@/hooks/crystalState";
 
 // THE VOID (the pixel-art game) is fetched on the visitor's first
 // interaction with the WAKE page, never during the initial load, so
 // Lighthouse (which never interacts) pays nothing for it
 const VoidGame = dynamic(() => import("@/components/void/VoidGame"), { ssr: false });
-// TEMPORARY (added 2026-11-26, delete on or after 2026-12-03): the retired
-// 3D Archive, behind ?dream=archive only, as an escape hatch in case THE
-// VOID turns out wrong in its first week as the default. When it goes,
-// delete it with Archive.tsx and the rest of components/archive/ except
-// this slot, plus the Archive-only scripts and test hooks
-const Archive = dynamic(() => import("./Archive"), { ssr: false });
-const USE_ARCHIVE =
-  typeof window !== "undefined" && new URLSearchParams(window.location.search).get("dream") === "archive";
-
-/** No idle pre-mount: only the Archive, and only on the reduced profile. */
-const skipWarm = () => USE_ARCHIVE && getGfxProfile() === "reduced";
 
 /** The game's clip leads the ink edge by a hair, so no page shows at the rim. */
 const CLIP_LEAD = 1.02;
@@ -32,8 +21,8 @@ const CLIP_LEAD = 1.02;
 /**
  * DREAM is THE VOID, the pixel-art game (components/void/VoidGame.tsx).
  * This slot owns everything around the game, so it holds whatever the
- * game is: it once held THE ARCHIVE (3D), now behind ?dream=archive until
- * that is deleted (see above).
+ * game is (it kept its name from THE ARCHIVE, the 3D game it first held:
+ * the store and the progress key the game uses carry that name too).
  *
  * Warm: on the first interaction (idle callback, once the hero is
  * compiled) the game mounts hidden, builds its atlas and covers, then
@@ -62,10 +51,8 @@ export default function ArchiveSlot() {
 
   // Pre-mount (hidden) on the first interaction, once the hero, its shards
   // and the flood are compiled (scene/warm.ts): DREAM is never warmed ahead
-  // of the hero. The 3D Archive skipped this on the reduced profile (its
-  // shader links were what a slow renderer could not afford); the game is
-  // a 2D canvas, so it warms there too. A mode switch or a load in DREAM
-  // mounts it at once, whatever the profile (skipWarm, below).
+  // of the hero. The game is a 2D canvas, so it warms on every profile. A
+  // mode switch or a load in DREAM mounts it at once.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     // Test hook (Playwright finish shots of the DREAM page): never in the UI
@@ -79,9 +66,7 @@ export default function ArchiveSlot() {
     let cancelSettle = () => {};
     const go = () => {
       events.forEach((e) => window.removeEventListener(e, go));
-      if (skipWarm()) return;
       cancelSettle = whenSettled("page", 30, () => {
-        if (skipWarm()) return;
         const ric = window.requestIdleCallback;
         idle = ric ? ric(() => setWarm(true), { timeout: 1500 }) : window.setTimeout(() => setWarm(true), 200);
       });
@@ -130,10 +115,7 @@ export default function ArchiveSlot() {
       }
       if (isOpen !== wasOpen) {
         wasOpen = isOpen;
-        if (isOpen) {
-          useArchiveStore.getState().setSavedScroll(window.scrollY);
-          (window as unknown as { __archiveOpenedAt?: number }).__archiveOpenedAt = performance.now();
-        }
+        if (isOpen) useArchiveStore.getState().setSavedScroll(window.scrollY);
         useArchiveStore.getState().setOpen(isOpen);
       }
     };
@@ -194,6 +176,5 @@ export default function ArchiveSlot() {
   }, [router]);
 
   if (!warm) return null;
-  if (USE_ARCHIVE) return <Archive rootRef={rootRef} active={active} open={open} onWake={wake} />;
   return <VoidGame rootRef={rootRef} active={active} open={open} onWake={wake} />;
 }

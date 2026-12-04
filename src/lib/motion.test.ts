@@ -136,10 +136,6 @@ test("the magnetic field: 80 px reach, 8 px cap, springy return", () => {
  */
 const EXEMPT: Record<string, string> = {
   "lib/motion.ts": "the source of truth",
-  // Game simulation: the Archive's seconds are game rules, covered by
-  // game.test.ts and flight.test.ts, not page choreography
-  "components/archive/game.ts": "game rules",
-  "components/archive/flight.ts": "game rules",
 };
 
 const RULES: [RegExp, string][] = [

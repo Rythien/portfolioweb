@@ -114,7 +114,7 @@ credibility count double). Nothing has been fixed.
     `src/app/layout.tsx:46, 54, 60` (tab title, OG, Twitter), `src/app/opengraph-image.tsx:3` (alt)
 25. **Middle-dot runs.** `src/components/sections/Hero.tsx:73-75`, `src/app/cv/page.tsx:48, 53, 62`,
     `src/components/sections/Journey.tsx:122`
-26. **Shape lock.** The Archive panel uses `rounded-2xl`. `src/components/archive/Archive.tsx:356`
+26. **Shape lock.** The Archive panel uses `rounded-2xl`. Resolved 2026-12-04: the Archive (and `Archive.tsx`) is deleted.
 27. **Bracketed terminal control `[Menu]` / `[Close]`** (§6). `src/components/common/Header.tsx:131`
 
 ## Not verified

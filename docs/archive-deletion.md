@@ -1,4 +1,9 @@
-# Archive deletion (due on or after 2026-12-03, waiting for the word)
+# Archive deletion: DONE 2026-12-04
+
+Sections 1-3 were carried out, with the `__archiveGlassDrawnAt` hook in
+`scene/warm.ts` from section 4. `test:archive` became `test:projects`. The
+rest of section 4 (optional trims) was not done. The plan below is kept as
+the record.
 
 Prepared 2026-11-30. Nothing here has been run. This is the whole list: what
 goes, what must change so nothing breaks, and what stays even though it is

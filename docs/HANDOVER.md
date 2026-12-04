@@ -4,13 +4,10 @@
 
 **THE VOID is the default DREAM experience, on `master`.** Clicking DREAM
 floods the page into the pixel-art game (three rooms, a seal mini-boss in
-each, each seal frees one project). The 3D Archive is retired.
-
-- `?dream=void` no longer does anything (it used to opt in to the game).
-- `?dream=archive` opens the old 3D Archive. **This is a temporary escape
-  hatch: delete it on or after 2026-12-03**, with everything in
-  `src/components/archive/` except `ArchiveSlot.tsx`, plus the Archive-only
-  scripts and test hooks. The dated comment is at the top of `ArchiveSlot.tsx`.
+each, each seal frees one project). The 3D Archive was deleted on
+2026-12-04 (only `ArchiveSlot.tsx` remains in `src/components/archive/`: the
+game mounts through it). `?dream=void` and `?dream=archive` do nothing; both
+simply open the game.
 
 `master` and `dream-game` point at the same commit. The hero (the crystal
 re-aim, the orbit ring) is unchanged since the last handover.
@@ -19,7 +16,7 @@ re-aim, the orbit ring) is unchanged since the last handover.
 
 | File | What it is |
 |---|---|
-| `src/components/archive/ArchiveSlot.tsx` | The slot around DREAM: warm-up on the first interaction, the flood-tracked reveal, page suspension (scroll lock, inert, R3F paused, Lenis stopped), scroll restore on WAKE, waking at Contact. Holds the game (or the Archive with `?dream=archive`). |
+| `src/components/archive/ArchiveSlot.tsx` | The slot around DREAM: warm-up on the first interaction, the flood-tracked reveal, page suspension (scroll lock, inert, R3F paused, Lenis stopped), scroll restore on WAKE, waking at Contact. Holds the game. |
 | `src/components/void/VoidGame.tsx` | The shell: canvas, input, loop, HUD, end cards, unlocking freed projects. |
 | `src/components/void/engine.ts` | The rules (rooms, enemies, seals, `TUNE`). No DOM; `engine.test.ts` covers them. |
 | `src/components/void/render.ts`, `palette.ts` | Pixel drawing and colours. |
@@ -87,10 +84,6 @@ videos served from the CDN rather than inlined.
 
 ## Open items
 
-- **The Archive's own test scripts don't pass `?dream=archive`**
-  (`verify/archive`, `freeing`, `ending`, `archive-audio`, `shot/archive`,
-  `perf/*`), so they can't reach it this week. Fix them or let them go with
-  the Archive on 2026-12-03.
 - `logo-contrast.mjs` in DREAM sometimes catches a frame before the logo is
   drawn (0 logo pixels: a load-timing flake, not a contrast reading).
 - Your crystal note: its dark area reads as one solid mass on the right,
