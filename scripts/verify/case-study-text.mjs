@@ -12,8 +12,18 @@
 //            (8% of its height, at most 64 px) up and down and the 2%
 //            velocity scale sideways. Its own caption, directly under
 //            it, is held to the resting reach only; a DOM player
-//            (data-media="dom") to its box. The display-size
-//            titles (.text-display) are the one thing media may cross
+//            (data-media="dom") to its box. Headings (h1-h4) and the
+//            display-size titles (.text-display: the opening title, the
+//            next project's) are held to it too, their box grown by 0.1em
+//            above and below (display ink runs past a 0.92 line box). The
+//            one exception: a title held by a sticky ancestor while that
+//            box is out of its flow place (stuck, or pushed up by its
+//            section's end: the opening title, which its media cross as
+//            the page scrolls). In its flow place, at rest, it must be
+//            clear of the media at their resting reach
+//   header   the next project's title, landed on (scrollIntoView, which
+//            honours scroll-margin-top), starts below the header; its
+//            section's scroll-margin-top is the header height + 48 px
 //   clipped  no text node is cut by an ancestor: every text rect lies
 //            inside each ancestor that clips (overflow hidden / clip /
 //            auto / scroll, or clip-path). Skipped: aria-hidden subtrees
@@ -135,9 +145,40 @@ function inspect({ bleed, bow }) {
   const media = [...(marked.length ? marked : main.querySelectorAll("figure div.relative.w-full.overflow-hidden"))]
     .map((el) => ({ el, r: el.getBoundingClientRect() }))
     .filter(({ r }) => vis(r) && r.bottom > 0 && r.top < innerHeight);
-  const texts = [...main.querySelectorAll("p, li, figcaption, dt, dd, h2, h3, blockquote, pre")]
-    .filter((el) => !el.closest(".text-display") && !el.matches(".text-display") && !hiddenTree(el) && shown(el))
-    .map((el) => ({ el, r: el.getBoundingClientRect() }))
+  // A title held by a sticky ancestor: "held" (0 = none). While the
+  // sticky box is displaced from where it would sit in flow (stuck to the
+  // top, or pushed up by its section's end), the page is scrolling through
+  // the pass-over and the opening media cross it by design: -1, skipped.
+  // In its flow place (at rest, before it sticks) it must be clear of the
+  // media at their resting reach (the bow is a scrolling shape): 1
+  const held = (el) => {
+    for (let a = el.parentElement; a && a !== main; a = a.parentElement) {
+      if (getComputedStyle(a).position !== "sticky") continue;
+      const at = a.getBoundingClientRect().top;
+      const keep = a.style.position;
+      a.style.position = "static";
+      const flow = a.getBoundingClientRect().top;
+      a.style.position = keep;
+      return Math.abs(at - flow) > 1 ? -1 : 1;
+    }
+    return 0;
+  };
+  const texts = [...main.querySelectorAll("p, li, figcaption, dt, dd, h1, h2, h3, h4, blockquote, pre, .text-display")]
+    .filter((el) => !hiddenTree(el) && shown(el))
+    // (a heading inside a display title is the title itself: checked once)
+    .filter((el) => !el.parentElement?.closest(".text-display"))
+    .map((el) => {
+      const r = el.getBoundingClientRect();
+      const title = el.matches(".text-display");
+      const h = title ? held(el) : 0;
+      if (!title) return { el, r, rest: false };
+      // Display type is set at line-height 0.92: its ink runs past its box.
+      // Grow the box by 0.1em above and below, so "the tops of the letters"
+      // (and the descenders) count as covered
+      const g = 0.1 * parseFloat(getComputedStyle(el).fontSize);
+      return { el, skip: h < 0, rest: h > 0, r: { left: r.left, right: r.right, top: r.top - g, bottom: r.bottom + g, width: r.width, height: r.height + 2 * g } };
+    })
+    .filter((x) => !x.skip)
     .filter(({ r }) => vis(r) && r.bottom > 0 && r.top < innerHeight);
   for (const m of media) {
     const own = m.el.closest("figure")?.querySelector(":scope > figcaption");
@@ -155,7 +196,7 @@ function inspect({ bleed, bow }) {
     const bx = bleed + ((bow.scale - 1) / 2) * m.r.width;
     for (const x of texts) {
       if (m.el.contains(x.el) || x.el.contains(m.el)) continue;
-      const near = x.el === own || own?.contains(x.el);
+      const near = x.el === own || own?.contains(x.el) || x.rest;
       const a = near
         ? { l: m.r.left - bleed, t: m.r.top - bleed, r: m.r.right + bleed, b: m.r.bottom + bleed }
         : { l: m.r.left - bx, t: m.r.top - by, r: m.r.right + bx, b: m.r.bottom + by };
@@ -198,6 +239,33 @@ function inspect({ bleed, bow }) {
     }
   }
   return out;
+}
+
+/**
+ * In the page: land on the next project (scrollIntoView honours the
+ * section's scroll-margin-top) and say what is wrong: a margin under the
+ * header height + 48 px, or the title's ink (0.1em above its box) under
+ * the header.
+ */
+function landNext() {
+  const out = [];
+  const h = document.getElementById("next-project");
+  if (!h) return ["header: no #next-project title"];
+  const sec = h.closest("section");
+  const header = document.querySelector("header").getBoundingClientRect().height;
+  const margin = parseFloat(getComputedStyle(sec).scrollMarginTop) || 0;
+  if (margin < header + 48) out.push(`header: next project scroll-margin-top ${margin}px, wants >= ${header + 48}px (header ${header} + 48)`);
+  sec.scrollIntoView({ block: "start", behavior: "instant" });
+  return new Promise((ok) =>
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const r = h.getBoundingClientRect();
+        const ink = r.top - 0.1 * parseFloat(getComputedStyle(h).fontSize);
+        if (ink < header) out.push(`header: next project title starts at ${Math.round(ink)}px, under the ${header}px header`);
+        ok(out);
+      }),
+    ),
+  );
 }
 
 /** In the page: the controls on screen, tagged (data-clk) so a click can be checked against them. */
@@ -532,6 +600,7 @@ await session(async () => {
         for (const f of [...found, ...clicks.fails]) if (!seen.has(f)) seen.set(f, Math.round(y));
         if (clicks.left) await open();
       }
+      if (!home) for (const f of await page.evaluate(landNext)) if (!seen.has(f)) seen.set(f, -1);
       const tag = `${pageTag} @ ${W}x${H}`;
       if (seen.size) {
         failed += seen.size;
